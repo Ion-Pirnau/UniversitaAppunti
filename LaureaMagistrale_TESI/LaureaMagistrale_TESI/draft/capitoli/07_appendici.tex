@@ -1,0 +1,132 @@
+\chapter{Parametri del generatore e codice}
+
+\section{Parametri JSON del generatore}\label{app:json}
+La pipeline è configurata da un file \texttt{JSON} con due blocchi: \texttt{dataset\_settings} (comportamento globale ed esportazione) e \texttt{node\_parameters} (parametri del nodo di input dei Geometry Nodes).
+Con \texttt{generation\_mode} uguale a \texttt{fixed} si usa il campo \texttt{value} di ogni parametro (un solo terreno ripetibile); con \texttt{random} per ogni terreno si estrae un valore casuale tra \texttt{min} e \texttt{max}. Un parametro con $\min=\max$ è di fatto costante.
+Per i parametri booleani la probabilità (\texttt{probability}, tra 0 e 1) indica quanto spesso la funzione è attiva in modalità \texttt{random}.
+Le tabelle riportano la configurazione usata per costruire il dataset; il file completo e il README con la guida ai parametri sono nel repository (Sez.~\ref{app:github}).
+
+\subsection{Impostazioni del dataset}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.9cm}>{\centering\arraybackslash}p{1.3cm}X@{}}\toprule
+Impostazione & Valore & Descrizione\\\midrule
+\texttt{generation\_\allowbreak{}mode} & \texttt{random} & \texttt{fixed}: un solo terreno ripetibile; \texttt{random}: valori estratti negli intervalli\\
+\texttt{camera\_\allowbreak{}ortho\_\allowbreak{}active} & true & Camera ortografica per i render (vista dall'alto, senza prospettiva)\\
+\texttt{num\_\allowbreak{}terrains\_\allowbreak{}to\_\allowbreak{}generate} & 1500 & Numero di terreni creati per esecuzione\\
+\texttt{export\_\allowbreak{}heightmap\_\allowbreak{}exr\_\allowbreak{}with\_\allowbreak{}splat} & true & Salva la heightmap in \texttt{.EXR} insieme alla splatmap\\
+\texttt{isSplatActive} & false & Generazione della splatmap (mappa dei tipi di terreno) disattivata: il file splat non viene creato\\
+\addlinespace
+\texttt{export\_render\_png}, \texttt{export\_mesh\_off}, \texttt{export\_heightmap\_exr}, \texttt{export\_heightmap\_asc}, \texttt{export\_hillshade} & false & Altri formati non usati: render PNG, mesh \texttt{.off}, EXR a 32 bit, ASCII Grid \texttt{.asc}, mappa d'ombra\\\bottomrule
+\end{tabularx}
+\captionof{table}{Blocco \texttt{dataset\_settings} (cartelle di output omesse).}
+\end{center}
+
+
+\subsection{Mesh e rumore di base}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}l>{\raggedright\arraybackslash}p{2.7cm}X@{}}\toprule
+Parametro & Tipo & Valori & Descrizione\\\midrule
+\texttt{Dimensione Griglia} & float & $10{,}0$ (fisso) & Dimensione (scala) del terreno nel mondo 3D di Blender.\\
+\texttt{Risoluzione XY} & int & $512$ (fisso) & Risoluzione della griglia di punti ($512\times512$) del piano su cui il terreno è generato con i Geometry Nodes. Non coincide con la risoluzione dell'immagine esportata.\\
+\texttt{Risoluzione} & int & $0$ (fisso) & Livello di suddivisione aggiuntiva (come un modificatore Subdivision Surface) sopra la griglia base; con 0 nessuna suddivisione.\\
+\texttt{Scale\_\allowbreak{}Noise\_\allowbreak{}One} & float & $0{,}21$ -- $1{,}0$ & Scala del primo livello di rumore.\\
+\texttt{Scale\_\allowbreak{}Noise\_\allowbreak{}Two} & float & $0{,}11$ -- $0{,}9$ & Scala del secondo livello di rumore.\\
+\texttt{Attiva Tipo Materiale} & bool & prob.\ $0{,}50$ & Differenziazione per tipo di materiale.\\
+\bottomrule
+\end{tabularx}
+\captionof{table}{Parametri della mesh e del rumore di base.}
+\end{center}
+
+\subsection{Erosione}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}l>{\raggedright\arraybackslash}p{2.7cm}X@{}}\toprule
+Parametro & Tipo & Valori & Descrizione\\\midrule
+\texttt{Attiva Erosione} & bool & prob.\ $0{,}45$ & Attiva l'erosione.\\
+\texttt{Noise Scale Erosione} & float & $0{,}1$ -- $0{,}8$ & Scala del rumore che guida l'erosione.\\
+\texttt{Profondita Erosione} & float & $0{,}1$ -- $0{,}2$ & Profondità dei solchi di erosione.\\
+\bottomrule
+\end{tabularx}
+\captionof{table}{Parametri dell'erosione.}
+\end{center}
+
+\subsection{Crateri e vulcani}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}l>{\raggedright\arraybackslash}p{2.7cm}X@{}}\toprule
+Parametro & Tipo & Valori & Descrizione\\\midrule
+\texttt{Attiva Crateri} & bool & prob.\ $0{,}70$ & Attiva la generazione di crateri.\\
+\texttt{Seed Crateri} & int & $0$ -- $5$ & Seed del posizionamento dei crateri.\\
+\texttt{Distance Min} & float & $4{,}0$ -- $6{,}0$ & Distanza minima tra crateri.\\
+\texttt{Density Max} & float & $0{,}01$ -- $0{,}03$ & Densità massima dei crateri.\\
+\texttt{Vulcani\_\allowbreak{}Altezza} & float & $1{,}2$ -- $1{,}9$ & Altezza dei coni vulcanici.\\
+\texttt{Vulcani\_\allowbreak{}Raggio\_\allowbreak{}Interno} & float & $0{,}1$ -- $0{,}6$ & Raggio interno (cratere o caldera).\\
+\texttt{Vulcani\_\allowbreak{}Raggio\_\allowbreak{}Esterno} & float & $0{,}65$ -- $1{,}0$ & Raggio esterno (base del cono).\\
+\bottomrule
+\end{tabularx}
+\captionof{table}{Parametri dei crateri e dei vulcani.}
+\end{center}
+
+\subsection{Montagne}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}l>{\raggedright\arraybackslash}p{2.7cm}X@{}}\toprule
+Parametro & Tipo & Valori & Descrizione\\\midrule
+\texttt{Attiva Montagna} & bool & prob.\ $0{,}70$ & Attiva la generazione di montagne.\\
+\texttt{Seed Montagna} & int & $20$ -- $50$ & Seed delle montagne.\\
+\texttt{Scale} & float & $0{,}1$ -- $1{,}0$ & Scala del rumore delle montagne.\\
+\texttt{Detail} & float & $15{,}0$ (fisso) & Livello di dettaglio del rumore.\\
+\texttt{Campo di Forza} & float & $110$ -- $180$ & Intensità del campo di forza che modella il rilievo.\\
+\texttt{Altezza Max Montagna} & float & $10$ -- $15$ & Altezza massima delle montagne.\\
+\texttt{Ripidita Montagna} & float & $60$ -- $100$ & Ripidità dei versanti.\\
+\texttt{Larghezza Montagna} & float & $3{,}0$ -- $5{,}0$ & Larghezza della montagna.\\
+\bottomrule
+\end{tabularx}
+\captionof{table}{Parametri delle montagne.}
+\end{center}
+
+\subsection{Coni alluvionali (fan)}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}l>{\raggedright\arraybackslash}p{2.7cm}X@{}}\toprule
+Parametro & Tipo & Valori & Descrizione\\\midrule
+\texttt{Attiva Fan} & bool & prob.\ $0{,}85$ & Attiva la formazione a conoide (fan).\\
+\texttt{Length} & float & $0{,}5$ -- $3{,}0$ & Lunghezza del conoide.\\
+\texttt{Angle} & float & $10$ -- $100$ & Apertura angolare, in gradi.\\
+\texttt{Height} & float & $0{,}0$ -- $0{,}3$ & Altezza del conoide.\\
+\texttt{Edge Noise Scale} & float & $0{,}1$ -- $1{,}0$ & Scala del rumore sul bordo.\\
+\texttt{Edge Roughness} & float & $0{,}1$ -- $1{,}0$ & Rugosità del bordo.\\
+\bottomrule
+\end{tabularx}
+\captionof{table}{Parametri dei coni alluvionali.}
+\end{center}
+
+\subsection{Dai parametri alle caption}\label{app:caption}
+Non tutti i parametri compaiono nelle caption: l'ottimizzazione (Sez.~\ref{cap:metodo}) elimina quelli tecnici o che non descrivono la forma del terreno, e i valori numerici sono tradotti in livelli (\texttt{very low}, \texttt{low}, \texttt{medium}, \texttt{high}, \texttt{very high}).
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}\toprule
+Parametro & Nella caption & Note\\\midrule
+Altezza Max Montagna & \texttt{height} & dopo \texttt{mountains}\\
+Ripidita Montagna & \texttt{steepness} & \\
+Larghezza Montagna & \texttt{width} & \\
+Scale, Campo di Forza & rimossi & \\
+Distance Min & \texttt{spacing} & dopo \texttt{craters}\\
+Density Max & \texttt{density} & \\
+Vulcani\_Altezza & \texttt{height} & \TODO{verificare}\\
+Vulcani\_Raggio\_Interno, \_Esterno & rimossi & \\
+Noise Scale Erosione & \texttt{frequency} & \TODO{verificare}\\
+Profondita Erosione & \texttt{depth} & \\
+Length & \texttt{length} & dopo \texttt{alluvial fan}\\
+Angle & \texttt{angle} & \\
+Height & \texttt{height} & \\
+Edge Noise Scale, Edge Roughness & \TODO{verificare} & non compaiono negli esempi di caption\\
+Scale\_Noise\_One, \_Two & rimossi & rumore di base e secondario\\
+Dimensione Griglia, Risoluzione XY, Risoluzione, Attiva Tipo Materiale & rimossi & parametri tecnici\\
+Seed (crateri, montagna) & rimossi & \\
+Detail & \TODO{verificare} & valore costante nel dataset\\\bottomrule
+\end{tabularx}
+\captionof{table}{Presenza dei parametri nelle caption e parola usata.}
+\end{center}
+
+\section{Repository GitHub}\label{app:github}
+Il codice del generatore, degli script di training, validazione e inferenza e i file di configurazione sono disponibili all'indirizzo:\\
+\url{https://github.com/Ion-Pirnau/MasterStage26-IP}
+
+Il repository contiene più file README, che forniscono una panoramica dello sviluppo e dell'uso del codice. \TODO{Elencare i README e il loro contenuto (generale, cartella \texttt{scripts/}, \dots).}
+Il README principale descrive tre modalità d'uso: test manuale in Blender del file dei nodi, generazione automatica dal file di configurazione e visualizzazione 3D delle heightmap generate.

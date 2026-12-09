@@ -1,0 +1,43 @@
+\documentclass[12pt,a4paper,twoside,openright]{report}
+\input{preambolo}
+\usepackage{fancyhdr}
+\pagestyle{fancy}\fancyhf{}\fancyhead[LE,RO]{\thepage}\fancyhead[RE]{\leftmark}\fancyhead[LO]{\rightmark}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+\begin{titlepage}
+\centering
+{\large Università \TODO{nome ateneo}\\ Corso di Laurea Magistrale in \TODO{corso}\par}
+\vspace{3cm}
+{\Huge\bfseries Generazione di terreni sintetici\\[0.3em] con modelli di diffusione latente\par}
+\vspace{0.6cm}
+{\large Dalla generazione procedurale in Blender al fine-tuning LoRA di Stable Diffusion XL,\\ con segmentazione e riconoscimento di strutture geologiche\par}
+\vfill
+\begin{flushleft}
+Relatore: \TODO{prof.}\hfill Candidato: \TODO{nome e cognome}\\
+Correlatore: \TODO{se presente}\hfill Matricola: \TODO{numero}
+\end{flushleft}
+\vspace{1cm}
+Anno accademico \TODO{2026/2027}
+\end{titlepage}
+
+\pagenumbering{roman}
+\input{capitoli/00_abstract}
+\tableofcontents
+\listoffigures
+\listoftables
+
+\cleardoublepage\pagenumbering{arabic}
+\input{capitoli/01_introduzione}
+\input{capitoli/02_background}
+\input{capitoli/03_metodo}
+\input{capitoli/04_risultati}
+\input{capitoli/05_ablation}
+\input{capitoli/06_conclusioni}
+
+\appendix
+\input{capitoli/07_appendici}
+
+\bibliographystyle{plainnat}
+\bibliography{bibliografia}
+\end{document}

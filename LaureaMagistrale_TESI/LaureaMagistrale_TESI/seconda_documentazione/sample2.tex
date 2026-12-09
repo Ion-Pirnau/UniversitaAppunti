@@ -1,0 +1,217 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[italian]{babel}
+\usepackage{amsmath, amsfonts, amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref} 
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+
+\geometry{a4paper, top=3cm, bottom=3cm, left=3cm, right=3cm}
+
+% Stile per i blocchi di codice
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegray},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+\lstset{style=mystyle}
+
+% ---------------------------------------------------
+% INIZIO DOCUMENTO
+% ---------------------------------------------------
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\scshape\LARGE Architettura della Pipeline \par}
+    \vspace{1cm}
+    {\huge\bfseries Generazione Procedurale di Terreni 3D: \par Analisi Comparativa tra SDXL e GAN \par}
+    \vspace{1.5cm}
+    {\Large \itshape Documentazione Tecnica - Versione 1.2\par}
+    \vfill
+    {\large \today\par}
+\end{titlepage}
+
+\newpage
+\tableofcontents
+\newpage
+
+\section{Introduzione}
+Il presente documento analizza l'architettura per la generazione procedurale basata su Intelligenza Artificiale di \textit{heightmaps} 
+(mappe di elevazione) per terreni 3D. Il dataset originale è composto da mappe ad altissima definizione con risoluzione $2048 \times 2048$, 
+successivamente convertite e normalizzate a $1024 \times 1024$ per ragioni di efficienza computazionale durante l'addestramento.
+
+L'approccio iniziale prevedeva l'utilizzo di Stable Diffusion XL (SDXL) tramite tecniche di \textit{fine-tuning} parametrico efficiente (LoRA). 
+Tuttavia, a seguito di un'analisi tecnica approfondita, sono emerse criticità architetturali relative all'uso dei modelli di diffusione per questo 
+specifico dominio di dati. Il documento illustra il passaggio strategico da SDXL verso le Reti Avversarie Generative (GAN), definendo il 
+funzionamento di entrambi i modelli, confrontandone i vantaggi e delineando i problemi e le soluzioni dell'implementazione definitiva.
+
+ Per la successiva fase di addestramento tramite Reti Avversarie Generative (GAN), i dati sono stati geometricamente aumentati (Data Augmentation) 
+ e ridimensionati a una risoluzione operativa di $256 \times 256$ pixel. Questa scelta progettuale è scaturita dalla necessità di bilanciare la 
+ stabilità matematica del gioco avversario con i rigorosi vincoli di memoria hardware (addestramento locale su GPU con 8GB di VRAM), garantendo 
+ al contempo un \textit{batch size} sufficientemente ampio per la varianza stocastica.
+
+\section{Stable Diffusion XL (SDXL) e l'Approccio Iniziale}
+
+\subsection{Cos'è SDXL}
+Stable Diffusion XL è un modello generativo basato sull'architettura dei Modelli di Diffusione Latente (LDM - \textit{Latent Diffusion Models}). Il funzionamento si basa su due processi:
+\begin{itemize}
+    \item \textbf{Processo di Forward:} Aggiunge gradualmente rumore gaussiano a un'immagine fino a distruggerne completamente le informazioni, trasformandola in puro rumore visivo.
+    \item \textbf{Processo di Reverse (Denoising):} Una rete neurale (generalmente una U-Net fortemente ottimizzata) viene addestrata a sottrarre iterativamente questo rumore per ricostruire l'immagine originale, guidata da un condizionamento testuale (tramite modelli come CLIP).
+\end{itemize}
+
+\subsection{Criticità di SDXL sulle Heightmaps}
+L'approccio iniziale prevedeva l'addestramento di un modulo LoRA (\textit{Low-Rank Adaptation}) su SDXL per iniettare la conoscenza del dataset di heightmaps nel modello pre-addestrato. Tuttavia, come evidenziato in sede di revisione accademica, questo approccio presenta severi limiti teorici e pratici:
+
+\begin{enumerate}
+    \item \textbf{Sovradimensionamento (Overparameterization):} SDXL possiede oltre 6 miliardi di parametri. È progettato per comprendere un'infinita varietà di concetti semantici (oggetti, stili artistici, esseri umani). Utilizzare una tale immensità di parametri per generare immagini in scala di grigi puramente strutturali (topologia di un terreno) risulta estremamente inefficiente.
+    \item \textbf{Gestione del Rumore e Dati Topologici:} Le heightmaps presentano pattern visivi molto simili al \textit{Perlin Noise} o al \textit{Fractal Noise}. SDXL, essendo addestrato per rimuovere il rumore gaussiano, ha enormi difficoltà a distinguere tra il "rumore" da eliminare e i dettagli minuti del terreno (micro-rilievi, rocce) che sono intrinsecamente simili al rumore stesso.
+    \item \textbf{Dipendenza dal Testo (Text-Conditioning):} SDXL è un modello \textit{Text-to-Image}. È eccellente per generare composizioni semantiche (es. "un astronauta che cavalca un cavallo"), ma è estremamente difficile fargli comprendere, tramite testo, concetti morfologici precisi come la pendenza dell'erosione idrica di un bacino montuoso.
+\end{enumerate}
+
+\section{Generative Adversarial Networks (GAN)}
+
+\subsection{Cosa sono le GAN}
+Le Reti Avversarie Generative, introdotte da Ian Goodfellow nel 2014, offrono un paradigma completamente diverso. Invece di rimuovere rumore, una GAN si basa su due reti neurali che competono in un gioco a somma zero (teoria dei giochi):
+\begin{itemize}
+    \item \textbf{Il Generatore ($G$):} Prende in input un vettore di puro rumore matematico (spazio latente) e tenta di generare un'immagine finta che appaia il più realistica possibile.
+    \item \textbf{Il Discriminatore ($D$):} Prende in input sia le immagini reali del nostro dataset di heightmaps, sia quelle finte create da $G$. Il suo compito è classificare correttamente quali sono vere e quali false.
+\end{itemize}
+Durante l'addestramento, $G$ impara a creare terreni sempre più realistici per ingannare $D$, mentre $D$ diventa un "critico" sempre più severo.
+
+\subsection{Perché le GAN sono ideali per le Heightmaps}
+A differenza di SDXL, una GAN classica è \textbf{incondizionata} (non richiede descrizioni di testo, né \textit{captions}). Il modello apprende direttamente la distribuzione di probabilità spaziale dei pixel. Questo garantisce una coerenza topologica superiore: i pendii, le valli e le creste generate mantengono una logica strutturale continua, fondamentale per evitare artefatti irrealistici quando la mappa viene traslata in 3D.
+
+\section{Comparazione e Analisi dei Modelli}
+
+Di seguito viene presentata una comparazione tecnica focalizzata sullo specifico \textit{use-case} procedurale.
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.5}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3cm}|>{\raggedright\arraybackslash}X|>{\raggedright\arraybackslash}X|}
+\hline
+\textbf{Caratteristica} & \textbf{SDXL (Fine-Tuning LoRA)} & \textbf{GAN (Custom Architecture)} \\
+\hline
+\textbf{Parametri} & Circa 6.6 Miliardi. & Da pochi milioni a 50-100 Milioni. \\
+\hline
+\textbf{Condizionamento} & Richiede \textit{captions} per ogni immagine. Difficile descrivere una topologia complessa. & Incondizionato. Apprende la morfologia puramente dai dati visivi. \\
+\hline
+\textbf{Velocità (Inference)}& Lenta. Richiede dai 20 ai 50 step di calcolo iterativo per generare 1 immagine. & Estremamente rapida. Generazione in un singolo passaggio (\textit{forward pass}). \\
+\hline
+\textbf{Struttura Dati} & Nato per RGB multi-soggetto. & Facilmente adattabile nativamente a 1 Canale (Scala di grigi). \\
+\hline
+\textbf{Complessità di Training} & Relativamente semplice tramite script LoRA, ma i risultati sono difficilmente controllabili per dati non semantici. & L'addestramento da zero è instabile matematicamente, ma garantisce il controllo assoluto sull'architettura. \\
+\hline
+\end{tabularx}
+\caption{Comparazione tra SDXL e GAN per la generazione di heightmaps.}
+\end{table}
+
+\section{Problemi, Soluzioni e Vantaggi della nuova Pipeline}
+
+Implementare una GAN da zero comporta sfide ingegneristiche notevoli, specialmente considerando la risoluzione obiettivo di $1024 \times 1024$.
+
+\subsection{Problema 1: Il limite della Risoluzione e il Mode Collapse}
+\textbf{Problema:} L'obiettivo ideale del progetto prevedeva la generazione di mappe a $1024 \times 1024$. Tuttavia, le architetture GAN tradizionali 
+(basate su DCGAN) sono matematicamente stabili solo a basse risoluzioni. Tentare di addestrare un'architettura custom da zero direttamente a 
+$1024 \times 1024$ porta inevitabilmente a instabilità del gradiente (esplosione della \textit{Loss}) o al collasso della modalità (\textit{Mode Collapse}): 
+il Generatore produce la stessa identica macchia all'infinito ignorando il rumore in input, avendo trovato un singolo exploit per 
+ingannare il Discriminatore.\\
+\textbf{Soluzione:} La pipeline attuale è stata interamente riprogettata e stabilizzata per la generazione nativa a $256 \times 256$ pixel. 
+Questo garantisce un apprendimento robusto delle caratteristiche frattali primarie del terreno. Il raggiungimento futuro del target 
+$1024 \times 1024$ richiederà l'abbandono dell'architettura classica in favore di tecniche di \textit{Progressive Growing} (iniziare 
+l'addestramento a risoluzioni bassissime e aggiungere layer progressivamente durante il training) o l'utilizzo di framework avanzati come StyleGAN.
+
+\subsection{Problema 2: Checkerboard Artifacts}
+\textbf{Problema:} L'utilizzo dello strato di \texttt{ConvTranspose2d} (Deconvoluzione) per l'upscaling spaziale genera spesso artefatti a scacchiera. 
+In una foto standard sono quasi invisibili, ma applicati come mappa di dislocamento (\textit{Displacement Map}) su un piano 3D, questi artefatti creano 
+terreni "chiodati" e artificiali.\\
+\textbf{Soluzione:} Sostituzione delle Deconvoluzioni con operazioni di interpolazione geometrica (\textit{Bilinear Upsampling}) seguite da strati di 
+Convoluzione standard (\texttt{Conv2d}). Questo garantisce gradienti fluidi e pendenze naturali indispensabili per il rendering 3D.
+
+\subsection{Il Vantaggio Finale dell'approccio GAN}
+Nonostante la maggiore difficoltà ingegneristica nello scrivere l'architettura in Python/PyTorch rispetto all'uso di un modello SDXL pre-impacchettato, 
+la GAN restituisce un modello "su misura". Esso richiede risorse hardware inferiori per l'inferenza, evita la dispersione causata dall'astrazione del 
+linguaggio testuale e si focalizza unicamente sul preservare le relazioni spaziali di basso e alto livello dei pixel che definiscono l'orografia del 
+terreno procedurale.
+
+
+\section{Ottimizzazione del Training e Stabilità Avversaria}
+L'addestramento di una GAN da zero su un dataset limitato (es. 500 campioni) presenta sfide matematiche intrinseche. Durante la fase di sviluppo della 
+pipeline, sono emersi comportamenti patologici tipici delle architetture avversarie, i quali hanno richiesto l'implementazione di specifiche euristiche 
+di stabilizzazione.
+
+\subsection{Bilanciamento del Gioco Minimax: TTUR e Label Smoothing}
+Nelle prime fasi di addestramento, si è osservato un rapido collasso del gradiente a causa della superiorità del Discriminatore. Il Discriminatore imparava 
+a distinguere le mappe reali da quelle generate troppo velocemente, portando la \textit{Loss} del Generatore a divergere. Per mitigare questo squilibrio 
+sono state adottate due tecniche:
+\begin{itemize}
+    \item \textbf{Label Smoothing:} Invece di fornire al Discriminatore etichette binarie assolute ($1.0$ per reale, $0.0$ per falso), l'etichetta del dato 
+    reale è stata "ammorbidita" a $0.95$. Questo impedisce al Discriminatore di raggiungere una \textit{confidence} assoluta, garantendo un flusso di 
+    gradiente costante verso il Generatore.
+    \item \textbf{TTUR (Two Time-Scale Update Rule):} Sono stati disaccoppiati i \textit{Learning Rate} (tassi di apprendimento) degli ottimizzatori Adam. 
+    Assegnando al Discriminatore un \textit{Learning Rate} significativamente inferiore rispetto a quello del Generatore, si rallenta la convergenza del 
+    "critico", permettendo al Generatore di apprendere le topologie di base senza essere immediatamente penalizzato.
+\end{itemize}
+
+\subsection{Data Augmentation Topologica}
+Per prevenire l'Overfitting (memorizzazione del dataset) e il \textit{Mode Collapse}, è stata implementata una pipeline di \textit{Data Augmentation} 
+dinamica. A differenza di dataset contenenti oggetti semantici (es. volti o veicoli), le \textit{heightmaps} possiedono un'invarianza rotazionale e 
+speculare intrinseca: una montagna specchiata o ruotata di $90^\circ$ risulta essere un terreno proceduralmente valido. L'applicazione stocastica di 
+rotazioni e \textit{flip} orizzontali/verticali direttamente sui tensori ha permesso di moltiplicare esponenzialmente la varianza del dataset originale.
+
+\subsection{Safe Averaging e Spectral Bias (Il problema della Sfocatura)}
+Un limite riscontrato nell'architettura convoluzionale di base è la tendenza del Generatore a produrre terreni visivamente corretti ma privi di 
+dettagli ad alta frequenza (micro-fratture, rocce, erosione). Questo fenomeno è noto come \textit{Spectral Bias}: la rete apprende prima le basse frequenze 
+(forme globali sfocate) ricorrendo al \textit{Safe Averaging} (una media statistica per minimizzare l'errore ed evitare penalità dal Discriminatore). 
+La soluzione implementata ha previsto l'incremento della capacità parametrica (numero di filtri) negli ultimi strati dell'\textit{Upsampling} e la 
+rimozione di layer di regolarizzazione come il \textit{Dropout}, costringendo la rete a focalizzarsi sui gradienti netti (alte frequenze).
+
+\section{Sviluppi Futuri e Architetture Avanzate}
+L'attuale pipeline dimostra la fattibilità della generazione procedurale tramite GAN. Tuttavia, per il raggiungimento di standard industriali 
+(generazione a $1024 \times 1024$ o $2048 \times 2048$ pixel con dettagli pari a un \textit{Ridged Multi-Fractal Noise}), si propongono le seguenti 
+implementazioni architetturali per i futuri sviluppi:
+
+\subsection{Discriminatore PatchGAN}
+Per superare i limiti di sfocatura (perdita di alte frequenze) imposti dalla \textit{Binary Cross Entropy} sull'intera immagine, un potenziale 
+miglioramento prevede l'integrazione di un'architettura \textbf{PatchGAN} (originariamente introdotta nel framework Pix2Pix). Questo Discriminatore 
+non valuta l'immagine globalmente, ma la divide in una griglia (es. patch da $70 \times 70$ pixel), penalizzando le aree prive di texture e forzando 
+il Generatore a scolpire dettagli minuti e spigolosi (essenziali per l'erosione topografica).
+
+\subsection{Integrazione di StyleGAN}
+Per la generazione ad altissima risoluzione, l'architettura classica \textit{Feed-Forward} risulta limitata. Il passaggio a \textbf{StyleGAN2} o 
+\textbf{StyleGAN3} permetterebbe di generare \textit{heightmaps} slegando l'invarianza traslazionale. StyleGAN introduce il concetto di 
+\textit{Mapping Network} per districare lo spazio latente ($Z \rightarrow W$), permettendo un controllo preciso sullo stile del terreno 
+(es. fondere il macro-layout di una montagna con le micro-texture di un deserto roccioso).
+
+\subsection{Modelli di Diffusione Nativi Incondizionati (1-Canale)}
+Sebbene il fine-tuning di SDXL sia risultato inefficiente, l'architettura alla base dei modelli di diffusione rimane estremamente valida. 
+Uno sviluppo futuro potrebbe prevedere l'addestramento da zero (non \textit{fine-tuning}) di un Modello di Diffusione Latente custom, 
+strettamente dimensionato per $1$-Canale e deprivato dei moduli di condizionamento testuale (CLIP). Questo permetterebbe di unire la stabilità 
+di addestramento dei modelli di diffusione con la pertinenza topologica richiesta dalle \textit{heightmaps}.
+
+
+\end{document}

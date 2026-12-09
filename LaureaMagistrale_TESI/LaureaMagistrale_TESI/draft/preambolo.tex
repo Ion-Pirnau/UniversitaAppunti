@@ -1,0 +1,28 @@
+% Preambolo comune a tesi e proposta. Compilare con XeLaTeX.
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{italian}
+\usepackage{geometry}
+\geometry{a4paper, margin=2.5cm}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usepackage{float}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\graphicspath{{figures/}}
+\setlength{\parskip}{0.4em}
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, columns=fullflexible}
+
+% Segnaposto da completare (rosso) e note a margine
+\newcommand{\TODO}[1]{\textcolor{red}{[\textbf{TODO}: #1]}}
+\newcommand{\DAFARE}[1]{\textcolor{blue!70!black}{[\textit{Da fare (Fase #1)}]}}
+\emergencystretch=3em

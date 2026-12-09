@@ -1,0 +1,36 @@
+\documentclass[11pt,a4paper]{article}
+\input{preambolo}
+\title{Proposta di tesi magistrale\\[0.3em]\large Generazione di terreni sintetici con modelli di diffusione latente}
+\author{\TODO{Nome Cognome} --- Relatore: \TODO{prof.}}
+\date{\today}
+\begin{document}
+\maketitle
+\section{Titolo provvisorio}
+Generazione di terreni sintetici con modelli di diffusione latente: dal sistema procedurale al fine-tuning LoRA di SDXL, con segmentazione e riconoscimento di strutture.
+\section{Contesto e problema}
+I terreni digitali servono a geologi, rendering e videogiochi. I dati reali sono scarsi; la generazione procedurale è controllabile ma rigida. Si vuole verificare se un modello di diffusione adattato con LoRA impara la distribuzione di heightmap procedurali e se il risultato è utilizzabile a valle.
+\section{Domande di ricerca}
+\begin{enumerate}
+\item È possibile generare terreni sintetici in modo procedurale, controllandone le caratteristiche?
+\item È possibile generare terreni sintetici con un modello generativo (SDXL con LoRA) addestrato sui dati procedurali?
+\item Con quale qualità i terreni sintetici si confrontano con i dati reali usati dai geologi, e sono utilizzabili a valle (mesh, GeoTIFF, SAM~2/3, detection)?
+\end{enumerate}
+\section{Piano di lavoro}
+\begin{tabular}{@{}clp{8cm}@{}}\toprule
+Fase & Stato & Attività\\\midrule
+0 & fatta & Modellazione manuale in Blender (mesh .off)\\
+1 & fatta & Sistema parametrico, dataset 16-bit\\
+2 & fatta & Studio di LDM e LoRA\\
+3 & in corso & Fine-tuning SDXL, validazione, scaling del dataset, conversione mesh/TIF\\
+4 & da fare & Segmentazione (SAM~2/3)\\
+5 & da fare & Detection e classificazione\\
+--- & da fare & Scrittura (da iniziare almeno due mesi prima della consegna)\\\bottomrule
+\end{tabular}
+\section{Risultati preliminari}
+Su 150 immagini di validazione mai viste la loss scende di circa il 4{,}7\% rispetto a SDXL base (run da 30 epoche, 2000 immagini), con miglioramenti maggiori ai timestep alti. \TODO{Aggiornare con le run su 5000--10000 immagini.}
+\section{Struttura prevista}
+Abstract; Introduzione (contesto, motivazioni, domande di ricerca); Background teorico; Metodo, con una sezione per fase (0--5); Risultati, limitati alle domande di ricerca; Studi di ablation sul metodo; Conclusione.
+\bibliographystyle{plainnat}
+\nocite{*}
+\bibliography{bibliografia}
+\end{document}

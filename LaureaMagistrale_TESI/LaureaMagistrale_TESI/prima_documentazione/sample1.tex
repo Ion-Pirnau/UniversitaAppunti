@@ -1,0 +1,445 @@
+\documentclass[11pt, a4paper]{article}
+
+% Pacchetti base per tesi tecnico-scientifica
+\usepackage[utf8]{inputenc}
+\usepackage[italian]{babel}
+\usepackage{amsmath, amsfonts, amssymb} % Per la matematica (Dot Product, ecc.)
+\usepackage{graphicx} % Per inserire le immagini
+\usepackage{hyperref} % Per i link cliccabili nell'indice
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{listings} % Per inserire codice Python e JSON
+
+% Impostazione dei margini
+\geometry{a4paper, top=3cm, bottom=3cm, left=3cm, right=3cm}
+
+% Stile per i blocchi di codice
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegray},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+\lstset{style=mystyle}
+
+% ---------------------------------------------------
+% INIZIO DOCUMENTO
+% ---------------------------------------------------
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\scshape\LARGE Architettura della Pipeline \par}
+    \vspace{1cm}
+    {\huge\bfseries Generazione Procedurale di Terreni 3D e Dataset per l'Intelligenza Artificiale\par}
+    \vspace{1.5cm}
+    {\Large \itshape Documentazione Tecnica - Versione 1.0\par}
+    \vfill
+    {\large \today\par}
+\end{titlepage}
+
+
+\newpage
+
+% ---------------------------------------------------
+
+\section{Introduzione}
+Il presente documento descrive l'architettura tecnica e le scelte implementative di una pipeline sviluppata in \textbf{Blender 4.2} basata su 
+\textit{Geometry Nodes}. L'obiettivo del progetto è la generazione procedurale, automatizzata e scalabile di terreni geologici - definiti da crateri, 
+montagne e coni alluvionali. L'output del sistema non è un semplice modello 3D, bensì un \textit{Dataset} strutturato (composto da \textit{Heightmaps} 
+in formato EXR a 16/32-bit e \textit{Splatmaps} RGB (quest'ultimo da confermare)) idoneo sia per l'utilizzo all'interno di Game Engine (es. Unreal Engine), 
+sia per l'addestramento di modelli di Intelligenza Artificiale Generativa (es. Stable Diffusion XL).
+
+\section{Scelta Architetturale: Il Dominio 2.5D}
+Per garantire scalabilità ed efficienza computazionale, il sistema adotta un approccio \textbf{2.5D}. La generazione non avviene deformando 
+liberamente un volume tridimensionale, ma si basa sul calcolo di \textit{campi scalari} sul piano bidimensionale (XY). 
+Il valore calcolato per ogni vertice viene assegnato in un'unica operazione finale all'asse Z della geometria tramite il nodo \texttt{Set Position}. 
+
+Questa modularità permette di trattare ogni elemento geologico (Montagne, Crateri, Coni alluvionali) come un modulo matematico isolato (Node Group), 
+la cui altezza viene sommata o mascherata solo al termine del processo.
+
+\section{Libreria delle Feature Procedurali}
+Ogni conformazione geologica è stata ingegnerizzata tramite matematica vettoriale pura, eliminando la necessità di scultura manuale.
+
+\subsection{Montagne (Distanza da Curve e Domain Warping)}
+Le catene montuose sono generate calcolando la distanza (\texttt{Geometry Proximity}) dei vertici da una \textit{Skeleton Line} (cresta montuosa). 
+Per rendere il sistema 100\% procedurale, la cresta non è disegnata a mano, ma è una \texttt{Curve Line} a cui viene applicato del rumore 
+(\textit{Noise Texture}).
+La pendenza dei versanti è controllata dinamicamente tramite una funzione di decadimento a potenza (\texttt{Power}), che genera un profilo a campana concava. 
+
+\subsection{Crateri Vulcanici (Campi Radiali)}
+I crateri sono distribuiti proceduralmente tramite \texttt{Distribute Points on Faces} (algoritmo Poisson Disk). La morfologia del cratere è definita da 
+una distanza radiale normalizzata tra $0.0$ e $1.0$, passata all'interno di una \texttt{Float Curve} che definisce in modo asimmetrico lo scavo del bacino 
+(valori negativi) e l'innalzamento del bordo esterno (valori positivi).
+
+\subsection{Coni Alluvionali (Alluvial Fans)}
+Questa feature rappresenta la componente matematicamente più complessa del sistema. La morfologia e il posizionamento del deposito detritico direzionale 
+sono stati ingegnerizzati combinando un motore vettoriale procedurale con un sistema di spawning autonomo (\textit{Agent-Based}) per garantire l'accuratezza 
+geologica.
+
+\subsubsection*{Morfologia del Deposito (Motore Vettoriale)}
+Per simulare la geometria del deposito, è stato implementato un motore vettoriale che opera secondo i seguenti passaggi:
+\begin{enumerate}
+    \item \textbf{Calcolo della direzione:} Estrazione del vettore direzione tra l'Apice ($A$) e la posizione corrente ($P$).
+    \item \textbf{Distanza frontale:} Utilizzo del \textbf{Prodotto Scalare} (\textit{Dot Product}) tra il vettore normalizzato e la direzione 
+    del cono per ottenere la distanza frontale ($r$).
+    \item \textbf{Distanza laterale e limiti:} Calcolo della distanza laterale tramite sottrazione vettoriale e limitazione angolare mediante la 
+    funzione \textit{Tangente}.
+    \item \textbf{Aspetto organico:} Introduzione di una distorsione del dominio (\textit{Domain Warping}) basata su rumore (\textit{Noise}) 
+    applicata alle maschere booleane di taglio, evitando bordi geometrici rettilinei e irrealistici.
+\end{enumerate}
+
+\subsubsection*{Posizionamento Autonomo (Gradient-Based)}
+Per garantire che i coni si sviluppino in punti geologicamente coerenti, il sistema di spawning individua autonomamente 
+le aree di deposizione ai piedi dei rilievi:
+\begin{enumerate}
+    \item \textbf{Estrazione del Gradiente:} Il sistema calcola il vettore ortogonale di discesa sottraendo la posizione corrente dal punto 
+    più vicino sulla cresta montuosa (\textit{Geometry Proximity}) e normalizzando il risultato.
+    \item \textbf{Fascia di Deposizione:} Tramite operazioni booleane sulle distanze, viene isolata una fascia perimetrale (un anello) alla 
+    base del rilievo montuoso.
+    \item \textbf{Istanziazione Orientata:} I punti sorgente generati in questa fascia (\textit{Distribute Points on Faces}) ereditano il 
+    vettore di discesa tramite \textit{Store Named Attribute}, garantendo che ogni cono alluvionale punti rigorosamente verso la valle.
+\end{enumerate}
+
+
+\subsection{Erosione Procedurale Morfologica}
+La simulazione fisicamente accurata dell'erosione idraulica richiede algoritmi iterativi (es. simulazione particellare delle precipitazioni) 
+che risultano computazionalmente troppo onerosi per un flusso di lavoro procedurale in tempo reale. Pertanto, l'architettura adotta un approccio 
+di \textit{erosione morfologica} basata su campi di rumore.
+
+L'algoritmo sviluppato opera per sottrazione (scavo) ed è così strutturato:
+\begin{enumerate}
+    \item \textbf{Generazione del Pattern (Canalizzazione):} Viene utilizzato un campo \textit{Noise Texture} ad alto dettaglio, mappato attraverso un 
+    \texttt{ColorRamp} con interpolazione ad alto contrasto. Questo restringe i gradienti del rumore trasformandoli in linee sottili, simulando 
+    visivamente i calanchi e i canali di scolo dell'acqua.
+    \item \textbf{Mascheramento (Context-Awareness):} Per evitare che l'erosione scavi le pianure, il pattern viene moltiplicato per una maschera di 
+    influenza, generata dall'unione logica (nodo \texttt{Maximum}) della \textit{Mountain Mask} e dei bordi dei crateri.
+    \item \textbf{Sottrazione Altmetrica:} Il risultato viene moltiplicato per il parametro \\ \texttt{Profondita Erosione} (gestibile da JSON) e sottratto 
+    dall'elevazione Z complessiva del terreno prima del calcolo finale della \textit{Heightmap}.
+\end{enumerate}
+In questo modo, i versanti montuosi presentano spaccature verticali naturali che seguono l'orografia del terreno, aumentando drasticamente la fedeltà 
+visiva del Modello Digitale di Elevazione (DEM).
+
+\section{Blending Geologico e Maschere (Segmentazione)}
+La sovrapposizione casuale di feature procedurali può generare artefatti visivi (es. montagne che svettano dall'interno di un cratere). Per risolvere 
+questo problema, il sistema implementa una logica \textit{Context-Aware}.
+
+\subsection{Store Named Attribute}
+Ogni Node Group genera una propria maschera binaria (Bianco=1, Nero=0) che delimita la propria area di influenza. Questi dati vengono scritti sul flusso 
+geometrico principale tramite \texttt{Store Named Attribute}.
+
+\subsection{L'Equazione di Blending}
+L'ordine di somma delle altezze rispetta le leggi geologiche:
+\begin{itemize}
+    \item \textbf{Terreno Base + Montagne:} Le montagne, essendo orogenesi, spingono dal basso (Nodo: \texttt{Add}).
+    \item \textbf{+ Crateri:} Gli impatti deformano e scavano la roccia preesistente (Nodo: \texttt{Add}).
+    \item \textbf{+ Coni Alluvionali:} Essendo sedimenti, si adagiano per gravità colmando gli avvallamenti (Nodo: \texttt{Maximum}).
+\end{itemize}
+Inoltre, la cresta delle montagne legge la mappa combinata dei Crateri e dei Fan e azzera dinamicamente la propria altezza e pendenza in loro prossimità, 
+garantendo un'integrazione fluida tramite il nodo \texttt{Blur Attribute}.
+
+\section{Pipeline di Esportazione e Automazione (Python)}
+Il sistema è progettato per essere interfacciato tramite uno script Python, trasformando Blender in un generatore batch headless.
+
+\subsection{Struttura Dati (JSON)}
+Tutti i parametri nodali (Seed, Altezze, Scale) sono mappati esternamente in un file JSON. Un algoritmo Python è stato sviluppato per associare dinamicamente 
+i nomi in chiaro ai socket interni di Blender (es. \texttt{Socket\_15}), rendendo il codice resiliente agli aggiornamenti del Node Tree.
+
+\subsection{Normalizzazione Assoluta per Intelligenza Artificiale}
+Per l'addestramento efficace di modelli di Intelligenza Artificiale generativa (quali SDXL), 
+la coerenza matematica della scala dei valori di altezza costituisce un requisito fondamentale. 
+Per evitare discrepanze durante l'esportazione, il processo di normalizzazione è stato 
+centralizzato direttamente all'interno del \textit{Geometry Node Tree}. 
+
+Tramite un nodo \textit{Map Range}, l'intervallo delle altitudini 
+è stato vincolato a limiti globali assoluti, definiti da un intervallo chiuso $[h_{\min}, h_{\max}]$. 
+Questa operazione esegue una normalizzazione lineare a monte, mappando biunivocamente 
+i dati di elevazione nello spazio scalare standardizzato $[0.0, 1.0]$. Il dato normalizzato 
+viene poi letto passivamente dallo Shader per l'esportazione finale della \textit{heightmap}, 
+garantendo che la scala di grigi mantenga una proporzione matematica assoluta in tutto il Dataset.
+
+\subsection{Metodi di Esportazione (Rendering Ortografico)}
+Lo script Python gestisce un nodo \texttt{Switch} nei Geometry Nodes per alternare dinamicamente i materiali in fase di render, bypassando il lento 
+processo di Raycasting in favore del rendering GPU:
+\begin{enumerate}
+    \item \textbf{Heightmap:} Esportata in formato EXR a 16-bit (scala di grigi). Formato ottimizzato per evitare il fenomeno del \textit{terracing} e 
+    compatibile nativamente con i Dataloader (libreria PIL) per il Machine Learning.
+    \item \textbf{(Implementato ma da verificare se Utile) Splatmap:} Esportata in formato PNG 8-bit (RGB). Utilizza i canali colore per codificare le 
+    maschere esportate dai nodi (R=Crateri, G=Fan, B=Montagne), permettendo ai Game Engine di assegnare automaticamente PBR materials complessi.
+\end{enumerate}
+
+\section{Sviluppi Futuri}
+Le successive iterazioni della pipeline si concentreranno sull'integrazione del Dataset generato in ambienti \textit{Real-Time}. In particolare:
+\begin{itemize}
+    \item L'integrazione di Splatmap RGB all'interno di Unreal Engine 5 consente il pilotaggio automatico e parametrico del material blending. 
+    Sfruttando i singoli canali cromatici come maschere di distribuzione geologica, questa tecnica ottimizza l'assegnazione delle texture 
+    superficiali sul Landscape. Inoltre, i dati memorizzati nella Splatmap possono essere campionati direttamente dal PCG (Procedural Content Generation) 
+    Framework, automatizzando lo spawning e il posizionamento coerente di asset procedurali (quali fogliame, detriti e masse rocciose) in base alle 
+    caratteristiche morfologiche del terreno.
+    \item L'implementazione di maschere supplementari basate sulla curvatura geometrica del terreno 
+(\textit{Curvature Maps}) permette di ottimizzare l'algoritmo di erosione idraulica. 
+Attraverso l'analisi dei vettori di concavità e convessità della superficie, il sistema 
+è in grado di simulare accuratamente la dinamica dei fluidi, veicolando l'accumulo 
+procedurale dei sedimenti all'interno delle fessure e degli avvallamenti direttamente 
+a livello di \textit{shader}. \textbf{Tuttavia, l'effettiva integrazione di tali maschere 
+richiederà una valutazione preliminare volta a verificarne la reale necessità, 
+bilanciando il guadagno in termini di dettaglio visivo con l'incremento del costo 
+computazionale in fase di calcolo.}
+\end{itemize}
+
+
+% ---------------------------------------------------
+% PAGINA DI TITOLO DELLA SEZIONE (SOTTO-FRONTESPIZIO)
+% ---------------------------------------------------
+\clearpage
+\thispagestyle{empty} % Rimuove intestazioni e numeri di pagina per questa facciata
+\begin{center}
+    \vspace*{4cm}
+    {\scshape\LARGE Architettura della Pipeline \par}
+    \vspace{1.5cm}
+    {\huge\bfseries Generazione Sintetica di Dataset Visivi tramite Stable Diffusion XL\par}
+    \vspace{1.5cm}
+    {\Large\itshape Analisi Tecnica dei Componenti e del Codice di Inferenza\par}
+    \vfill
+\end{center}
+\clearpage
+
+% ---------------------------------------------------
+% NUOVA SEZIONE: GENERAZIONE DI DATASET TRAMITE SDXL
+% ---------------------------------------------------
+
+\section{Generazione Sintetica di Paesaggi tramite Modelli Generativi}
+Nel contesto della generazione procedurale di terreni 3D e della creazione di dataset per l'Intelligenza Artificiale, l'utilizzo di modelli di 
+\textit{Deep Learning} text-to-image rappresenta un pilastro fondamentale per il superamento della scarsità di dati reali (\textit{data scarcity}). 
+Nello specifico, questa sezione analizza l'implementazione di uno script di inferenza basato sull'architettura \textbf{Stable Diffusion XL (SDXL)}, 
+mirato alla sintesi di immagini di paesaggi ad alta risoluzione utilizzabili come riferimento geometrico o texture.
+
+\subsection{Il Modello Stable Diffusion XL (SDXL)}
+Stable Diffusion XL, sviluppato da Stability AI, è un modello generativo latente di diffusione (\textit{Latent Diffusion Model - LDM}) progettato per 
+la sintesi di immagini a partire da descrizioni testuali. Rispetto alle versioni precedenti (come SD 1.5 e 2.1), SDXL introduce un'architettura notevolmente 
+potenziata, caratterizzata da un numero di parametri tre volte superiore (circa 3.5 miliardi per il modello base) e da un sistema di condizionamento 
+testuale multiplo.
+
+Il modello ha lo scopo di generare immagini fotorealistiche con una risoluzione nativa di $1024 \times 1024$ pixel, minimizzando gli artefatti geometrici 
+e migliorando la fedeltà semantica rispetto al prompt testuale inserito dall'utente.
+
+\subsection{Componenti Chiave dell'Architettura della Pipeline}
+L'istanza \texttt{StableDiffusionXLPipeline} incapsula al suo interno diversi sotto-modelli indipendenti che cooperano durante il processo di inferenza:
+
+\begin{itemize}
+    \item \textbf{Text Encoders (CLIP e OpenCLIP):} SDXL utilizza in parallelo due codificatori di testo (\textit{CLIP ViT-L} e \textit{OpenCLIP ViT-bigG}). 
+    Essi convertono i prompt testuali (positivi e negativi) in embedding vettoriali densi, catturando sia i dettagli testuali microscopici sia il contesto 
+    semantico macroscopico.
+    \item \textbf{La UNet (Denoising Backbone):} È il nucleo computazionale del modello. Riceve una matrice di rumore casuale nello spazio latente e, 
+    condizionata dagli embedding del testo, predice iterativamente il rumore da rimuovere ad ogni \textit{inference step}.
+    \item \textbf{Il VAE (Variational Autoencoder):} L'immagine non viene generata direttamente nello spazio dei pixel (che richiederebbe troppa memoria), 
+    ma in uno spazio latente compresso di dimensioni $128 \times 128 \times 4$. Al termine del processo di denoising, il Decoder del VAE mappa questa 
+    rappresentazione latente nello spazio dei pixel effettivo, restituendo l'immagine finale a $1024 \times 1024$.
+\end{itemize}
+
+\newpage
+\subsection{Analisi Tecnica del Codice di Inferenza}
+Di seguito viene analizzato l'algoritmo Python implementato per l'inizializzazione della pipeline e la generazione del paesaggio fantasy.
+
+\subsubsection{Configurazione dell'Ambiente e Gestione dei Path}
+\begin{lstlisting}[language=Python, caption={Inizializzazione dei moduli e gestione del Python Path.}]
+import torch
+from diffusers import StableDiffusionXLPipeline
+import sys, os
+
+sys.path.append(os.path.dirname(os.path.dirname(__file__))) 
+
+from utils.utils_method import get_full_path
+from utils.constants import PATH_FOLDER_SDXL
+\end{lstlisting}
+L'istruzione \texttt{sys.path.append} calcola dinamicamente la cartella radice (\textit{root}) del progetto risalendo di due livelli rispetto alla 
+posizione dello script corrente. Questa operazione previene l'errore \texttt{ModuleNotFoundError}, registrando nel sistema i moduli custom contenuti 
+nella directory \texttt{utils}.
+
+\subsubsection{Ottimizzazione delle Risorse Hardware e Caricamento}
+\begin{lstlisting}[language=Python, caption={Caricamento del modello SDXL in mezza precisione.}]
+model_id = "stabilityai/stable-diffusion-xl-base-1.0"
+
+pipe = StableDiffusionXLPipeline.from_pretrained(
+    model_id,
+    torch_dtype=torch.float16,
+    variant="fp16",
+    use_safetensors=True
+)
+pipe = pipe.to("cuda")
+\end{lstlisting}
+Al fine di consentire l'esecuzione dell'algoritmo su un hardware consumer (configurazione \textit{Laptop}), sono state implementate tre strategie di 
+ottimizzazione fondamentali:
+\begin{enumerate}
+    \item \texttt{torch\_dtype=torch.float16}: Converte i pesi del modello dal formato standard a 32-bit (FP32) alla mezza precisione (FP16), dimezzando 
+    l'allocazione della memoria VRAM richiesta sulla GPU senza compromettere la qualità visiva.
+    \item \texttt{variant="fp16"}: Forza il download esclusivo dei checkpoint pre-ottimizzati in virgola mobile a 16 bit, riducendo l'impatto sul network 
+    (circa 7GB totali anziché oltre 12GB).
+    \item \texttt{use\_safetensors=True}: Utilizza il formato di archiviazione \textit{Safetensors} in sostituzione dei vecchi file Pickle, garantendo una 
+    velocità di caricamento superiore ed escludendo vulnerabilità legate all'esecuzione di codice arbitrario.
+    \item \texttt{pipe.to("cuda")}: Sposta i tensori della pipeline dall'host (CPU) al device (GPU NVIDIA) per sfruttare i core di calcolo parallelo Tensor 
+    Core durante l'inferenza.
+\end{enumerate}
+
+\subsubsection{Parametrizzazione del Processo di Diffusione e Output}
+\begin{lstlisting}[language=Python, caption={Generazione sintetica dell'immagine e salvataggio.}]
+prompt = "A breathtaking procedural fantasy landscape, towering majestic mountains, lush green valley, volumetric lighting, photorealistic, 8k resolution, 
+highly detailed"
+negative_prompt = "blurry, low quality, distorted, bad composition, watermark"
+
+image = pipe(
+    prompt=prompt,
+    negative_prompt=negative_prompt,
+    num_inference_steps=40,
+    guidance_scale=7.5
+).images[0]
+
+output_path = get_full_path(PATH_FOLDER_SDXL, "paesaggio_generato.png")
+image.save(output_path)
+\end{lstlisting}
+
+Il processo di generazione viene regolato tramite i seguenti iperparametri di inferenza:
+\begin{itemize}
+    \item \textbf{\texttt{num\_inference\_steps=40}}: Rappresenta il numero di iterazioni di rimozione del rumore eseguite dalla UNet. Un valore pari a 
+    40 assicura un bilanciamento ottimale tra convergenza della qualità d'immagine e tempo di calcolo su GPU mobile.
+    \item \textbf{\texttt{guidance\_scale=7.5}}: Definisce il coefficiente della \textit{Classifier-Free Guidance (CFG)}. Regola la forza con cui il 
+    modello aderisce alla descrizione testuale del prompt rispetto alla generazione libera. Un valore di 7.5 è lo standard industriale per evitare 
+    saturazioni cromatiche mantenendo un'elevata fedeltà semantica.
+\end{itemize}
+
+Infine, la matrice latente decodificata viene estratta come oggetto immagine PIL salvata sul disco locale tramite la funzione \texttt{get\_full\_path}, 
+mappando dinamicamente il file all'interno della directory di destinazione \texttt{PATH\_FOLDER\_SDXL}.
+
+\subsection{Anatomia dell'Oggetto Pipeline: Deconnessione della Scatola Nera}
+Nella libreria \texttt{diffusers}, l'oggetto \texttt{StableDiffusionXLPipeline} (indicato nel codice come \texttt{pipe}) non deve essere interpretato 
+come un blocco funzionale monolitico o una \textit{scatola nera}. Al contrario, esso funge da orchestratore software di alto livello che incapsula e 
+coordina quattro componenti neurali e matematici distinti. Ciascuno di questi moduli ricopre un ruolo specifico e interdipendente durante il processo 
+iterativo di generazione dell'immagine:
+
+\begin{enumerate}
+    \item \textbf{Doppio Text Encoder (CLIP ViT-L e OpenCLIP ViT-bigG):} 
+    A differenza delle architetture di generazione precedenti che si affidavano a un singolo codificatore, SDXL impiega in parallelo due distinti modelli 
+    di linguaggio per trasformare il prompt testuale di input in vettori matematici densi (\textit{embeddings}).
+    \begin{itemize}
+        \item \textit{CLIP ViT-L} (sviluppato da OpenAI) si focalizza sulla cattura delle relazioni semantiche standard e dei concetti base del testo.
+        \item \textit{OpenCLIP ViT-bigG} (modello open-source di dimensioni maggiori) estrae dettagli testuali microscopici e sfumature stilistiche complesse.
+    \end{itemize}
+    I vettori generati da entrambi i modelli vengono concatenati e fusi insieme. Questo permette di mappare la descrizione 
+    del paesaggio fantasy in uno spazio vettoriale condiviso ad altissima fedeltà, che guiderà i successivi stadi visivi.
+
+    \item \textbf{Scheduler (Il Campionatore):} 
+    Lo \textit{Scheduler} rappresenta il motore matematico della pipeline. Non è una rete neurale, bensì un insieme di algoritmi deterministici e 
+    stocastici (come \textit{Euler Discrete}, \textit{DDIM}, o \textit{DPM++}) deputati a regolare la traiettoria di aggiunta e rimozione del rumore 
+    gaussiano (\textit{noise}). Durante la fase di inferenza, lo Scheduler definisce la discretizzazione temporale e la dimensione esatta dei passi 
+    matematici necessari per guidare la transizione controllata da una matrice iniziale di puro rumore casuale (analogo al rumore televisivo) a una 
+    rappresentazione visiva strutturata e coerente.
+
+    \item \textbf{UNet (Denoising Backbone):} 
+    Rappresenta il nucleo computazionale e il vero ``cervello'' visivo del modello. Al fine di ottimizzare l'efficienza hardware ed evitare la saturazione 
+    della memoria (critica in architetture consumer come i laptop), la UNet non opera direttamente sulla risoluzione nativa in pixel dell'immagine. 
+    Al contrario, essa lavora all'interno di uno \textbf{spazio latente compresso}, riducendo la dimensionalità dei dati a una frazione dell'originale 
+    ($128 \times 128 \times 4$). Ad ogni iterazione (corrispondente ai $40$ passi computazionali impostati nel codice), la UNet analizza la matrice 
+    latente corrente e, condizionata dagli embedding del testo tramite meccanismi di \textit{cross-attention}, effettua una stima computazionale del 
+    rumore residuo presente nella matrice stessa, fornendo lo spettro da sottrarre per lo step successivo.
+
+    \item \textbf{VAE (Variational Autoencoder):} 
+    Al termine dei $40$ cicli di denoising operati dalla UNet e dallo Scheduler, il processo latente giunge a convergenza. Tuttavia, l'output ottenuto 
+    è ancora confinato all'interno dello spazio latente: si tratta di una matrice multidimensionale astratta, priva di significato biologico o visivo 
+    per l'occhio umano. A questo punto interviene il componente di decodifica del \textit{VAE}. Il modulo riceve la matrice latente pulita e ne effettua l'up-sampling spaziale e semantico, traducendo i costrutti matematici astratti nello spazio dei pixel effettivo. Il risultato finale di questa operazione è l'immagine bidimensionale standard (RGB) visualizzabile e memorizzabile sul disco.
+\end{enumerate}
+
+Compreso il funzionamento interno dell'oggetto \texttt{pipe}, risulta evidente come i parametri passati alla pipeline (quali la precisione numerica 
+\texttt{torch.float16} o il numero di passi di campionamento) vadano a impattare direttamente sui singoli moduli interni qui descritti, modificandone il 
+comportamento e l'occupazione di memoria in fase di calcolo.
+
+\subsection{Meccanismi Avanzati e Micro-Condizionamenti in SDXL}
+Per comprendere appieno il comportamento computazionale della pipeline, è necessario evidenziare due innovazioni teoriche introdotte dall'architettura SDXL rispetto ai modelli di generazione latente di precedente generazione:
+
+\begin{itemize}
+    \item \textbf{Meccanismo di Cross-Attention:} Il collegamento tra il doppio Text Encoder e la UNet avviene attraverso strati di \textit{cross-attention}. 
+    Matematicamente, gli embedding del testo vengono trasformati in vettori di \textit{Key} ($K$) e \textit{Value} ($V$), mentre le caratteristiche spaziali 
+    della matrice latente estratte dalla UNet diventano vettori di \textit{Query} ($Q$). Il calcolo dell'attenzione, espresso dalla formula standard 
+    $\text{Attention}(Q,K,V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V$, permette al modello di mappare con precisione millimetrica i token 
+    testuali (ad esempio, l'entità ``bottle'') sulle coordinate spaziali corrette della matrice latente, guidando la genesi delle forme.
+    \item \textbf{Micro-condizionamento geometrico:} Uno dei problemi storici dei modelli di diffusione era la tendenza a generare soggetti tagliati 
+    o con artefatti dovuti al ridimensionamento delle immagini di \textit{training}. SDXL risolve questo problema alimentando la UNet con metadati geometrici 
+    aggiuntivi durante l'inferenza, quali la risoluzione originale dell'immagine (\textit{Original Size}) e 
+    le coordinate di ritaglio (\textit{Crop Coordinates}). Questo condizionamento supplementare forza il modello a 
+    campionare i pixel simulando un'inquadratura fotografica nativa e centrata, incrementando drasticamente il fotorealismo dell'output.
+\end{itemize}
+
+\subsection{Studio Approfondito dei Componenti Neurali della Pipeline}
+L'efficacia e la stabilità computazionale di \texttt{StableDiffusionXLPipeline} risiedono nell'interazione dei suoi quattro moduli costitutivi. 
+Di seguito viene presentata un'analisi dettagliata del funzionamento teorico e strutturale di ciascun componente.
+
+\subsubsection{Il Sistema di Tokenizzazione e Doppia Codifica del Testo (Text Encoders)}
+Il testo immesso dall'utente sotto forma di stringa di caratteri non può essere elaborato direttamente da una rete neurale. Il processo di conversione 
+avviene in due fasi distinte:
+\begin{enumerate}
+    \item \textbf{Tokenizzazione:} Il \textit{Tokenizer} seziona la stringa in unità semantiche minime chiamate \textit{token} (parole o sotto-parole) e 
+    associa a ciascuna di esse un indice numerico univoco basato su un vocabolario predefinito.
+    \item \textbf{Codifica (Embedding):} Gli indici numerici vengono mappati all'interno di uno spazio vettoriale continuo attraverso due modelli di 
+    linguaggio operanti in parallelo:
+    \begin{itemize}
+        \item \textbf{CLIP ViT-L/14 (OpenAI):} Genera una rappresentazione vettoriale con una dimensione di embedding di $768$ canali. 
+        Si focalizza sulle relazioni semantiche di base e sulla struttura sintattica standard.
+        \item \textbf{OpenCLIP ViT-bigG/14 (LAION):} Caratterizzato da un'architettura notevolmente più capiente, proietta il testo in una dimensione di 
+        embedding di $1280$ canali. Questo modulo cattura dettagli visivi microscopici, attributi stilistici e sfumature ambientali complesse.
+    \end{itemize}
+\end{enumerate}
+I vettori di output estratti dai layer intermedi di entrambi i modelli vengono concatenati e fusi insieme, 
+generando un tensore di condizionamento testuale unificato. Questo approccio a doppia architettura conferisce a SDXL una comprensione 
+del prompt straordinariamente superiore rispetto ai modelli del passato, traducendo concetti complessi in coordinate matematiche di massima precisione.
+
+\subsubsection{Lo Scheduler (Il Campionatore Deterministico/Stocastico)}
+Lo \textit{Scheduler} agisce come il motore matematico e il regolatore termodinamico della pipeline. A differenza degli altri tre componenti, non è una 
+rete neurale basata sull'apprendimento di pesi sinaptici, ma un insieme di equazioni differenziali e algoritmi di discretizzazione 
+(es. \textit{Euler Discrete, DPM++ o DDIM}). 
+
+Il suo scopo principale è governare la traiettoria di inversione del tempo nel processo di diffusione. Durante l'addestramento, il modello impara come 
+il rumore gaussiano distrugge progressivamente un'immagine. In fase di inferenza, lo Scheduler calcola la frazione esatta di rumore teorico che deve essere 
+rimossa ad ogni singolo passo (i $40$ step definiti nello script), aggiornando la varianza e la media del tensore latente. 
+Esso funge da guida matematica, assicurando che la UNet non compia deviazioni caotiche durante la ricostruzione del soggetto dal 
+caos iniziale del ``rumore televisivo''.
+
+\subsubsection{La UNet (Il Nucleo di Denoising nello Spazio Latente)}
+La \textit{UNet} rappresenta la spina dorsale computazionale e il nucleo visivo del modello generativo, deputata alla predizione del rumore. 
+Dal punto di vista strutturale, è una rete neurale convoluzionale simmetrica caratterizzata da blocchi di campionamento verso il basso 
+(\textit{Downsampling}), blocchi di campionamento verso l'alto (\textit{Upsampling}) e collegamenti diretti (\textit{Skip Connections}) 
+che preservano le informazioni spaziali ad alta frequenza.
+
+La caratteristica fondamentale della UNet di SDXL risiede nell'ottimizzazione delle risorse hardware: essa opera esclusivamente all'interno di 
+un \textbf{spazio latente bidimensionale compresso} gestito a $4$ canali ($128 \times 128 \times 4$). Ad ogni iterazione, la UNet riceve il tensore 
+latente rumoroso e, tramite meccanismi di \textit{Cross-Attention}, confronta la disposizione spaziale temporanea dei pixel latenti con i vettori di 
+embedding generati dai Text Encoders. Sulla base di questo confronto, la UNet stima matematicamente quale sia il rumore di disturbo accumulato nella 
+matrice per poterlo sottrarre, permettendo l'estrazione progressiva di forme geometriche coerenti (i contorni della bottiglia, la texture del tavolo).
+
+\subsubsection{Il VAE (Variational Autoencoder)}
+Il \textit{Variational Autoencoder} è un modello composto da due sezioni neurali speculari (un \textit{Encoder} e un \textit{Decoder}) il cui fine è 
+la compressione e la successiva decompressione dell'informazione visiva. Durante la fase di generazione dell'immagine, viene impiegato esclusivamente 
+il modulo **Decoder**.
+
+Al termine dei $40$ passaggi iterativi regolati da UNet e Scheduler, la matrice latente ha raggiunto lo stato di convergenza desiderato, risultando 
+completamente priva di rumore di fondo. Tuttavia, questo output risiede ancora in uno spazio matematico astratto non visualizzabile. Il Decoder del 
+VAE assume il ruolo di traduttore e sintetizzatore finale: prende il tensore latente compresso di dimensioni $128 \times 128 \times 4$ ed esegue 
+un'operazione di espansione spaziale (\textit{Up-sampling}) di un fattore pari a $8$. Questa decompressione mappa i vettori latenti nello spazio 
+effettivo dei pixel reali, restituendo un'immagine standard RGB a tre canali alla risoluzione nativa di $1024 \times 1024$ pixel.
+
+
+\end{document}

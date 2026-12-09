@@ -1,0 +1,19 @@
+\chapter{Risultati sperimentali}\label{cap:ris}
+Questo capitolo riporta i risultati che rispondono alle domande di ricerca. Gli studi sulle scelte del metodo (dimensione del dataset, scheduler, caption) sono nel Capitolo~\ref{cap:abl}.
+\TODO{L'organizzazione definitiva va decisa con il relatore a esperimenti conclusi.}
+\section{RQ1: generazione procedurale di terreni}
+\TODO{Esempi di terreni generati con la pipeline (FIXED e RANDOM), statistiche del dataset (distribuzione delle quote, varietà delle strutture), confronto con le riproduzioni manuali della Fase~0.}
+\section{RQ2: generazione con un modello generativo}
+Il fine-tuning di SDXL con LoRA riduce la loss di predizione del rumore su 150 immagini mai viste, a timestep e rumore fissi.
+La migliore run con caption (5000 immagini, 30 epoche) porta la loss di validazione da $0{,}13839$ (SDXL base) a $0{,}12644$ ($-8{,}64\%$), con miglioramento a tutti i timestep (Fig.~\ref{fig:valD}); la validazione non risale, quindi non ci sono segni di overfitting.
+La loss misura però la predizione del rumore, non la qualità del terreno: va affiancata dall'analisi delle immagini generate.
+\begin{figure}[H]\centering
+\includegraphics[width=0.92\textwidth]{runD_val.png}
+\caption{Validazione della run con 5000 immagini e 30 epoche: valore, variazione rispetto a SDXL base e variazione per timestep.}\label{fig:valD}
+\end{figure}
+La run senza caption raggiunge $-8{,}42\%$, quasi come quella con caption: il modello impara anche senza testo (Sez.~\ref{cap:abl}), e dalle immagini generate con prompt vuoto compaiono rilievi, creste e strutture circolari, con varietà limitata.\par
+\TODO{Griglie prompt $\times$ seed: SDXL base contro fine-tuned con caption contro fine-tuned senza caption (run non condizionata in corso).}
+\section{RQ3: qualità rispetto ai dati reali e uso a valle}
+\TODO{Confronto con i dati reali usati dai geologi: istogramma delle quote, pendenze, spettro radiale, terracing a 16 contro 8 bit; conversione in mesh e GeoTIFF; segmentazione e detection (Fasi 4--5).}
+\section{Discussione}
+\TODO{Interpretazione e limiti: la loss non misura la qualità geometrica; ogni configurazione è stata addestrata una volta, senza fissare il seed, quindi la variabilità tra esecuzioni non è nota.}

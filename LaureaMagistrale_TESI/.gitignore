@@ -1,0 +1,14 @@
+
+*
+!*/
+
+!.gitignore
+!*.tex
+!*.bib
+!*.pdf
+
+!*.png
+!*.jpg
+!*.jpeg
+!*.svg
+!*.eps

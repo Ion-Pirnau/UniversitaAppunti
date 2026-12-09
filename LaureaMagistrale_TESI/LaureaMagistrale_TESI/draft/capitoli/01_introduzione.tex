@@ -1,0 +1,20 @@
+\chapter{Introduzione}\label{cap:intro}
+\section{Contesto e motivazione}
+I terreni digitali sono usati in geologia (analisi morfologica di modelli digitali di elevazione, distribuiti ad esempio in formato GeoTIFF), nel rendering e nei videogiochi.
+I dati reali sono limitati e costosi da ottenere e da etichettare, e non permettono di controllare le caratteristiche del terreno che si vuole ottenere.
+La generazione procedurale permette questo controllo, ma richiede di scrivere a mano regole per ogni tipo di struttura.
+I modelli generativi appresi dai dati sono invece flessibili, ma non è ovvio che producano terreni geometricamente plausibili.
+\TODO{Indicare 2--3 strumenti già esistenti per la generazione di terreni (procedurali e basati su IA) e perché non bastano; esempio applicativo geologico indicato dal relatore.}
+
+Questa tesi parte da un insieme di terreni forniti in formato \texttt{.tiff} e \texttt{.off} e costruisce una pipeline che va dal generatore procedurale, usato per produrre un dataset, all'addestramento di un modello generativo su quei dati.
+Le fasi del lavoro e le motivazioni della struttura degli esperimenti sono descritte nel Capitolo~\ref{cap:metodo}.
+
+\section{Domande di ricerca}
+\begin{enumerate}[label=\textbf{RQ\arabic*.}]
+\item È possibile generare terreni sintetici in modo procedurale, controllandone le caratteristiche?
+\item È possibile generare terreni sintetici con un modello generativo (Stable Diffusion XL adattato con LoRA) addestrato sui dati procedurali?
+\item Con quale qualità i terreni sintetici, procedurali e generati, si confrontano con i dati reali usati dai geologi, e sono utilizzabili a valle (mesh, GeoTIFF, segmentazione e riconoscimento di strutture)?
+\end{enumerate}
+
+\section{Struttura della tesi}
+Il Capitolo~\ref{cap:bg} presenta le basi teoriche. Il Capitolo~\ref{cap:metodo} descrive il metodo, organizzato per fasi di lavoro. Il Capitolo~\ref{cap:ris} riporta i risultati che rispondono alle domande di ricerca e il Capitolo~\ref{cap:abl} gli studi di ablation sul metodo. Il Capitolo~\ref{cap:conc} conclude.

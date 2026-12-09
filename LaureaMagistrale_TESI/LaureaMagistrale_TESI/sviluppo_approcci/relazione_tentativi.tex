@@ -1,0 +1,419 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{italian}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{microtype,amsmath,booktabs,enumitem,xcolor,caption,array,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+\usepackage{graphicx}
+\usepackage{float}
+\graphicspath{{figure/}}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parskip}{0.45em}
+\newcommand{\TODO}[1]{\textcolor{red}{[\textbf{TODO}: #1]}}
+\newcommand{\cod}[1]{\texttt{#1}}
+
+\title{Sviluppo di una pipeline per la generazione di terreni sintetici:\\ approcci provati, risultati e scelte scartate}
+\author{Ion Pirnau}
+\date{Documento di lavoro --- \today}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Questo documento raccoglie, in ordine cronologico, tutto ciò che è stato provato nel progetto di tesi, comprese le soluzioni poi scartate, con una breve descrizione e una discussione dei risultati.
+Si parte dai dati forniti (.tiff e .off) e dalla loro riproduzione in Blender, si passa a una pipeline procedurale 2.5D controllata da file JSON e si arriva al fine-tuning di Stable Diffusion XL (SDXL) con LoRA per generare heightmap.
+Per ogni scelta si indicano motivazioni, vantaggi, svantaggi ed esito.
+\end{abstract}
+
+\section{Introduzione}
+L'obiettivo del progetto è generare heightmap (mappe di elevazione) di terreni con strutture geologiche, utilizzabili a valle da geologi, per rendering e per videogiochi.
+Il lavoro ha richiesto di costruire prima un generatore di dati, poi di addestrare un modello generativo su di essi.
+Il percorso non è stato lineare: alcune strade sono state abbandonate dopo test e confronti con il relatore.
+Il documento le riporta tutte, perché i risultati negativi sono parte del risultato.
+
+La Sezione~\ref{sec:dati} descrive i dati di partenza, la Sezione~\ref{sec:proc} lo sviluppo procedurale in Blender e la Sezione~\ref{sec:pipeline} la pipeline in Python.
+La Sezione~\ref{sec:dataset} riguarda il dataset, la Sezione~\ref{sec:ft} il fine-tuning, con le difficoltà incontrate, e la Sezione~\ref{sec:riep} riassume gli approcci provati.
+
+\section{Dati di partenza e riproduzione in Blender}\label{sec:dati}
+Lo studio è partito dai dati forniti in formato \texttt{.tiff} (mappe di elevazione) e \texttt{.off} (mesh).
+I terreni sono stati prima riprodotti in Blender con una semplice modellazione manuale.
+Questa fase ha permesso di capire la morfologia delle strutture da generare (montagne, crateri, coni alluvionali, erosione) e di definire un riferimento visivo per le fasi successive.
+La modellazione manuale però non scala: ogni terreno richiede lavoro umano, quindi non permette di costruire un dataset ampio.
+Per questo si è passati a un approccio procedurale.
+
+\section{Sviluppo procedurale con Geometry Nodes}\label{sec:proc}
+I terreni sono stati reimplementati in modo procedurale con i \emph{Geometry Nodes} di Blender (versione 4.2), ottenendo un unico albero di nodi parametrico.
+Sono state sviluppate due versioni.
+
+\subsection{Prima versione: implementazione 3D diretta (abbandonata)}
+La prima versione modellava il terreno direttamente come ambiente 3D.
+Questa scelta ha portato a complicazioni di generazione, in particolare per i coni alluvionali: la loro forma e il loro posizionamento dipendono dalla direzione di discesa, dalla base dei rilievi e dalle intersezioni con altre strutture, e in uno spazio 3D libero questi vincoli sono difficili da controllare.
+
+\subsection{Seconda versione: approccio ibrido 2.5D}
+Dopo un confronto con il relatore si è scelto un approccio ibrido \textbf{2.5D}.
+Si ragiona sul piano bidimensionale $(x,y)$, dove si calcolano campi scalari, e solo alla fine si assegna a ogni punto la quota:
+\begin{equation}
+z = f(x,y).
+\end{equation}
+Il terreno è dunque una funzione che a ogni punto del piano associa una sola altezza, cioè esattamente il contenuto di una heightmap.
+Il limite è che non si possono rappresentare strutture con più quote per lo stesso punto, come grotte o strapiombi; per i terreni di interesse non è un problema.
+I vantaggi sono la semplicità, l'efficienza di calcolo e il fatto che ogni struttura diventa un modulo isolato, le cui altezze si sommano o si mascherano alla fine.
+
+L'albero dei nodi espone un nodo di input con un numero elevato di parametri (altezze, scale, seed, attivazione delle feature), così l'utente può scegliere combinazioni personalizzate.
+
+\section{Pipeline Python--Blender}\label{sec:pipeline}
+Il generatore è stato portato in ambiente Python, in modo da poterlo usare senza interfaccia grafica (Figura~\ref{fig:pipe}).
+\begin{enumerate}
+\item Uno script Python apre il file Blender che contiene i Geometry Nodes.
+\item I valori del nodo di input sono riportati in un file \texttt{JSON}, modificabile in modo semplice dall'utente.
+\item Lo script legge il \texttt{JSON} e scrive i valori nel nodo di input del file Blender.
+\item La comunicazione tra Python e Blender avviene con la libreria \texttt{bpy}.
+\item Sempre da Python si esegue il rendering e si salvano le immagini; la posizione della camera è già impostata nel file Blender.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=8mm and 10mm,
+  box/.style={draw,rounded corners,align=center,minimum width=3cm,minimum height=1.0cm,fill=blue!6},
+  obox/.style={box,fill=green!10},
+  arr/.style={-{Stealth[length=2.2mm]},thick}]
+\node[box] (json) {File \texttt{JSON}\\(parametri)};
+\node[box,right=of json] (py) {Script Python\\(\texttt{bpy})};
+\node[box,right=of py] (blend) {File \texttt{.blend}\\Geometry Nodes};
+\node[obox,below=of json] (cap) {Caption \texttt{.txt}};
+\node[obox,below=of py] (png) {PNG 16 bit};
+\node[box,below=of blend] (exr) {Rendering \texttt{.EXR}};
+\draw[arr] (json)--(py);
+\draw[arr] (py)--(blend);
+\draw[arr] (blend)--(exr);
+\draw[arr] (exr)--(png);
+\draw[arr] (json)--(cap);
+\end{tikzpicture}
+\caption{Schema della pipeline: i parametri del \texttt{JSON} vengono scritti nel nodo di input tramite \texttt{bpy}; il rendering produce un \texttt{.EXR}, convertito in PNG a 16 bit, e per ogni rendering viene salvata anche la caption.}
+\label{fig:pipe}
+\end{figure}
+
+\subsection{Formato di rendering}
+Le immagini sono renderizzate in \texttt{.EXR}, che conserva più informazione e permetterà in futuro di usare modelli capaci di gestire 32 bit.
+Il modello usato in questa tesi, SDXL, richiede però immagini a 8 o 16 bit per canale, quindi la pipeline include un convertitore da \texttt{EXR} a \texttt{PNG} a 16 bit.
+
+\subsection{Modalità di rendering}
+Il \texttt{JSON} permette di scegliere tra due modalità.
+\begin{itemize}
+\item \textbf{FIXED}: un singolo rendering con i valori scelti dall'utente.
+\item \textbf{RANDOM}: vengono generati $N$ rendering (con $N$ scelto dall'utente) campionando casualmente ogni parametro in un intervallo definito per ciascun input. Gli intervalli sono stati fissati con prove preliminari, cercando la combinazione migliore. È la modalità usata per costruire il dataset.
+\end{itemize}
+
+\section{Dataset}\label{sec:dataset}
+Il dataset è passato da 2000 a 5000 immagini (dimensione attuale); si prevede di portarlo a 7500 e poi a 10000.
+Per la valutazione sono tenute da parte 150 immagini mai usate nel training.
+Un dataset più grande permette di studiare l'effetto del numero di dati sul risultato.
+
+\section{Fine-tuning di SDXL}\label{sec:ft}
+SDXL ha miliardi di parametri (la sola UNet circa 2{,}6 miliardi). Riaddestrarlo da zero richiederà troppa potenza di calcolo e tempi molto lunghi, quindi si è scelto un fine-tuning di tipo \textbf{LoRA}, che addestra solo piccole matrici aggiunte ai pesi originali.
+I parametri configurabili sono: dimensione del batch, passi di gradient accumulation, numero di epoche, scheduler del learning rate (coseno oppure costante), warm-up ratio, rango LoRA e moduli target.
+
+\subsection{Prime difficoltà: potenza di calcolo}
+Su laptop l'addestramento era troppo lento: 10 epoche su 300 immagini hanno richiesto più di 10 ore, con surriscaldamento del computer.
+Poiché si voleva aumentare sia le epoche sia le immagini, il laptop non era una soluzione praticabile; l'addestramento è stato quindi spostato su risorse più potenti (cluster universitario).
+\TODO{Si potrebbe indicare GPU e tempi sul cluster.}
+
+\subsection{Addestramento non condizionato - sul PC portatile}
+\paragraph{Supposizioni iniziali: } Il primo addestramento è stato \emph{non condizionato}, cioè senza caption.
+SDXL è però un modello testo--immagine: il condizionamento sul testo è parte della sua architettura. Addestrarlo senza testo toglie lo strumento con cui si controlla il risultato, e la LoRA finisce per ignorare i prompt.
+Questo è stato considerato uno svantaggio importante, perché non permette di scegliere le caratteristiche del terreno generato.
+
+Questa ipotesi è nata dai primi risultati ottenuti eseguendo il training su un piccolo dataset e sul laptop personale; un'esecuzione più completa e non condizionata è stata eseguita nella \ref{sec:RUN E} con risultati completamente diversi dall'ipotesi iniziale.
+
+\subsection{Evoluzione delle caption}
+Per condizionare il modello, la pipeline di rendering è stata aggiornata: per ogni rendering viene salvato anche un file \texttt{.txt} con la caption.
+Il tokenizer di SDXL accetta al massimo 77 token per prompt (compresi i token speciali di inizio e fine), e il testo oltre il limite viene tagliato. Questo vincolo ha guidato tre versioni.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}
+\toprule
+Versione & Forma & Vantaggi & Svantaggi\\\midrule
+1 & Nome della feature e, per ognuna, i suoi input con il valore numerico, es.\ \texttt{MOUNTAIN, HEIGHT: 10.0}
+  & Lettura e scrittura dirette dal \texttt{JSON}
+  & Troppi token: un valore come \texttt{10.0} viene in genere diviso in più token (cifre e punto). La caption superava i 77 token e il modello perdeva le informazioni sulle ultime caratteristiche\\
+2 & Intervalli espressi a parole al posto dei numeri (\texttt{VERY LOW}, \texttt{LOW}, \texttt{MEDIUM}, \texttt{HIGH}, \dots)
+  & Si eliminano i token spesi sui valori numerici
+  & Ripetizioni: alcuni input contenevano il nome della feature, es.\ \texttt{MOUNTAIN, MOUNTAIN LENGTH}\\
+3 & Senza ripetizioni, nella forma \texttt{heightmap terrain, FEATURE, RANGE CARATTERISTICA, \dots}
+  & Breve, leggibile dal modello, senza informazione duplicata
+  & Perde il valore esatto, ma resta il livello (da \texttt{very low} a \texttt{very high})\\\bottomrule
+\end{tabularx}
+\caption{Evoluzione delle caption. La versione 3 è quella in uso.}
+\end{table}
+
+Un esempio della forma finale è:
+\begin{quote}\small\ttfamily
+heightmap terrain, mountains, low height, low steepness, very low width, alluvial fan, high length, medium angle
+\end{quote}
+
+\subsection{Prova con una GAN (scartata)}
+Per via dei costi di SDXL e delle difficoltà iniziali si è provato un modello più semplice, una \emph{GAN}, con l'idea di passare in seguito a \emph{StyleGAN}.
+StyleGAN è un'evoluzione più avanzata delle GAN classiche: introduce una rete di mappatura dello spazio latente e un controllo dello stile, e arriva a risoluzioni più alte con addestramento più stabile.
+I test hanno dato un addestramento molto più veloce, ma il modello non migliorava, cioè non imparava a produrre terreni credibili.
+Dopo un confronto con il relatore e un'analisi dello stato dell'arte si è deciso di tornare a SDXL con le caption attive.
+
+\subsection{Ritorno a SDXL: loss rumorosa e come si è verificato l'apprendimento}
+Con SDXL e caption sono state eseguite diverse run.
+La loss di training risultava troppo rumorosa: non scendeva né convergeva in modo chiaro, quindi non mostrava se l'addestramento funzionasse.
+Il motivo è che SDXL è un modello di diffusione: non genera l'immagine in un passo, ma predice il rumore da togliere a un livello di rumore (\emph{timestep}) scelto a caso a ogni passo, e il valore della loss dipende molto da quel timestep.
+La media di un'epoca mescola quindi valori molto diversi e oscilla da un'epoca all'altra.
+
+Nel frattempo, l'apprendimento è stato verificato con l'\textbf{inferenza}: si usano i pesi salvati durante l'addestramento e si generano terreni con caption simili a quelle del training, controllando se le heightmap generate somigliano al dataset.
+È una misura qualitativa; per avere una misura quantitativa più affidabile si è proceduto in due modi.
+\begin{enumerate}
+\item \textbf{Loss per fasce di timestep}: la loss è registrata separatamente in tre fasce (bassi, medi e alti), in modo che ogni curva confronti valori comparabili.
+\item \textbf{Loss media e validazione}: la media su più campioni e una validazione su 150 immagini mai viste, con timestep e rumore fissi, confrontata con SDXL non modificato.
+\end{enumerate}
+I risultati di queste misure saranno riportati in una sezione dedicata.
+
+\subsection{Stato attuale}
+È conclusa la run con 5000 immagini e 30 epoche.
+È iniziata una run con le caption disattivate (addestramento non condizionato), per confrontare i due casi con lo stesso protocollo. Le loss con e senza caption non sono confrontabili in valore assoluto, perché il prompt vuoto cambia il condizionamento.
+
+\section{Riepilogo degli approcci provati}\label{sec:riep}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lXXl@{}}
+\toprule
+Approccio & Descrizione & Esito & Stato\\\midrule
+Modellazione manuale & Riproduzione dei dati .tiff/.off in Blender & Non scalabile & superata\\
+Procedurale 3D diretto & Terreno come volume 3D & Difficile controllare i coni alluvionali & scartata\\
+Procedurale 2.5D & $z=f(x,y)$ con campi scalari & Semplice, modulare, parametrico & in uso\\
+Fine-tuning non condizionato (SDXL) & Nessuna caption & Nessun controllo sul risultato & completato\\
+Caption v1 (valori numerici) & Feature e valori & Oltre il limite di 77 token & scartata\\
+Caption v2 (intervalli a parole) & \texttt{LOW}, \texttt{HIGH}, \dots & Ripetizioni nei nomi & superata\\
+Caption v3 & Senza ripetizioni & Compatta e leggibile & in uso\\
+GAN & Modello più semplice e veloce & Non apprendeva & scartata\\
+SDXL + LoRA con caption & Fine-tuning efficiente & Loss rumorosa, apprendimento verificato con inferenza e validazione & in uso\\\bottomrule
+\end{tabularx}
+\caption{Approcci provati, esito e stato.}
+\end{table}
+
+\section{Analisi delle run}\label{sec:run}
+Questa sezione riporta le run completate con SDXL e caption attive.
+Tutte usano LoRA di rango 16 sui moduli \texttt{to\_q}, \texttt{to\_k}, \texttt{to\_v}, \texttt{to\_out.0}, learning rate massimo $10^{-4}$, warm-up del 5\%, batch 4 con gradient accumulation 2 (8 campioni per aggiornamento) e noise offset 0{,}05.
+La validazione è la stessa: 150 immagini mai viste dal training, timestep fissi $\{50,150,300,500,700,900\}$ e rumore fisso. 
+Di seguito viene riportata una tabella riassuntiva dove la percentuale riportata è la variazione della loss rispetto al modello base non addestrato (SDXL base): più il valore è negativo (maggiore riduzione dell'errore), meglio il modello predice il rumore sulle immagini nuove.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Run & Scheduler & Immagini & Epoche & Aggiornamenti & Validazione finale & vs SDXL base\\\midrule
+A & coseno & 2000 & 20 & 5000 & 0{,}13252 & $-4{,}24\%$\\
+B & coseno & 2000 & 30 & 7500 & 0{,}13190 & $-4{,}69\%$\\
+C & costante & 2000 & 30 & 7500 & 0{,}13058 & $-5{,}64\%$\\
+D & coseno & 5000 & 30 & 18750 & 0{,}12644 & $-8{,}64\%$\\\bottomrule
+\end{tabular}
+\caption{Riepilogo delle run. Gli aggiornamenti sono: numero immagini$/8$ per epoca. In tutte, la validazione migliore è all'ultima epoca.}
+\label{tab:runs}
+\end{table}
+
+\paragraph{Cosa si misura a ogni timestep:}
+Il \emph{timestep} $t$ indica quanto rumore è stato aggiunto all'immagine prima di chiedere al modello di predirlo: con $t=50$ l'immagine è quasi pulita, con $t=900$ è quasi tutta rumore. Il valore di validazione usato finora è la media dell'errore su sei timestep.
+Le tabelle seguenti scompongono quella media: la Tab.~\ref{tab:abs} riporta l'errore (loss) di ogni modello a ogni timestep, la Tab.~\ref{tab:pert} di quanto è migliorato rispetto a SDXL non modificato.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$t$ & SDXL base & Run A & Run B & Run C & Run D & Peso nella media\\\midrule
+50 & $0{,}3074$ & $0{,}2957$ & $0{,}2944$ & $0{,}2907$ & $0{,}2797$ & $37{,}0\%$\\
+150 & $0{,}2985$ & $0{,}2885$ & $0{,}2875$ & $0{,}2848$ & $0{,}2761$ & $35{,}9\%$\\
+300 & $0{,}1521$ & $0{,}1459$ & $0{,}1452$ & $0{,}1441$ & $0{,}1403$ & $18{,}3\%$\\
+500 & $0{,}0525$ & $0{,}0495$ & $0{,}0491$ & $0{,}0488$ & $0{,}0477$ & $6{,}3\%$\\
+700 & $0{,}0155$ & $0{,}0132$ & $0{,}0130$ & $0{,}0129$ & $0{,}0126$ & $1{,}9\%$\\
+900 & $0{,}0044$ & $0{,}0023$ & $0{,}0023$ & $0{,}0023$ & $0{,}0022$ & $0{,}5\%$\\
+\midrule
+Media & $0{,}13839$ & $0{,}13252$ & $0{,}13190$ & $0{,}13058$ & $0{,}12644$ & $100\%$\\
+\bottomrule
+\end{tabular}
+\caption{Loss di validazione per timestep, a fine run (più il valore è piccolo è meglio). L'ultima colonna indica quanto ogni timestep pesa sulla media di SDXL base.}
+\label{tab:abs}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Run & $t=50$ & $t=150$ & $t=300$ & $t=500$ & $t=700$ & $t=900$\\\midrule
+A & $-3{,}8\%$ & $-3{,}3\%$ & $-4{,}1\%$ & $-5{,}7\%$ & $-15{,}1\%$ & $-47{,}1\%$\\
+B & $-4{,}2\%$ & $-3{,}7\%$ & $-4{,}6\%$ & $-6{,}4\%$ & $-16{,}3\%$ & $-47{,}9\%$\\
+C & $-5{,}4\%$ & $-4{,}6\%$ & $-5{,}3\%$ & $-7{,}1\%$ & $-17{,}0\%$ & $-48{,}6\%$\\
+D & $-9{,}0\%$ & $-7{,}5\%$ & $-7{,}8\%$ & $-9{,}0\%$ & $-18{,}7\%$ & $-49{,}8\%$\\\bottomrule
+\end{tabular}
+\caption{Variazione della loss di validazione per timestep rispetto a SDXL base, a fine run.}
+\label{tab:pert}
+\end{table}
+
+\paragraph{Lettura dei risultati:}
+Un esempio: a $t=50$ SDXL base ha un errore di $0{,}3074$ e la run D di $0{,}2797$, cioè $-9{,}0\%$.
+\begin{itemize}
+\item \textbf{Ai timestep alti il miglioramento percentuale è enorme.} A $t=900$ l'errore si dimezza in tutte le run (da $0{,}0044$ a circa $0{,}0022$, circa $-48\%$). È dove l'adattamento al nuovo dominio ha l'impatto relativo maggiore: l'ipotesi è che le heightmap siano molto diverse dalle immagini su cui SDXL Base è stato addestrato.
+\item \textbf{Ma questi timestep pesano poco sulla media.} A $t=900$ l'errore è minuscolo e conta per lo $0{,}5\%$ della media; $t=700$ per il $1{,}9\%$. La media è dominata dai timestep bassi: $t=50$ e $t=150$ da soli valgono circa il $73\%$.
+\item \textbf{Ai timestep bassi il miglioramento è piccolo ma decide la media.} Per questo la media migliora di pochi punti percentuali ($-4{,}2\%$ nella run A, $-8{,}6\%$ nella D), anche se a $t=900$ il guadagno è del $-48\%$.
+\item \textbf{Tra le run la differenza sta soprattutto ai timestep bassi.} A $t=50$ si passa da $-3{,}8\%$ (run A) a $-9{,}0\%$ (run D), mentre a $t=900$ da $-47{,}1\%$ a $-49{,}8\%$: tutte le run correggono bene i timestep alti, quindi sono i timestep bassi a distinguerle.
+\end{itemize}
+
+Ogni configurazione è stata eseguita una sola volta e non è stata impostata una variabilità tra seed.
+
+\subsection{Premessa sulle Immagini generate}
+Le griglie mostrano le immagini generate con gli stessi prompt (righe) e seed (colonne) sulle epoche scelte per il confronto. In tutte le run compaiono creste e bacini con una struttura simile alle heightmap del dataset, ma l'aspetto è sfocato e le differenze tra le run sono sottili a occhio.
+La run C (learning rate costante) produce immagini con più contrasto e più dettaglio ad alta frequenza.
+
+\subsection{Run A: 2000 immagini, 20 epoche, scheduler coseno}
+\textbf{Risultato.} La validazione scende da $0{,}13839$ a $0{,}13252$ ($-4{,}24\%$), con il minimo all'ultima epoca. Dopo l'epoca 10 ($-4{,}03\%$) il guadagno è piccolo (di soli 0{,}2 punti percentuali nelle ultime 10 epoche).
+
+\textbf{Discussione.} La loss di training è molto rumorosa (la variazione tra le epoche consecutive è circa l'1{,}8\% della media) e quasi non cala (da $0{,}1035$ nelle prime tre epoche a $0{,}1025$ nelle ultime): solo questo dato non può mostrare che il modello impari. Infatti, La validazione mostra invece un andamento regolare e senza risalite, quindi non ci sono segni di overfitting. Resta aperta l'ipotesi opposta, cioè che il modello sia lontano dalla sua capacità (underfitting).
+Per quest'ultima casistica vi è un confronto visivo, il processo di inferenza delle immagini generate da prompt e seed diversi.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runA_val.png}
+\par\medskip
+\begin{minipage}[b]{0.60\textwidth}\centering\includegraphics[width=\textwidth]{runA_bins.png}\end{minipage}\hfill
+\begin{minipage}[b]{0.34\textwidth}\centering\includegraphics[width=\textwidth]{runA_grid.png}\end{minipage}
+\caption{Run A. In alto: validazione (valore, variazione e variazione per timestep). In basso: loss per fasce di timestep (training in linea continua, validazione tratteggiata) e immagini generate all'epoca 20 (righe: 4 prompt, colonne: 3 seed).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runA_loss.png}
+\caption{Run A: loss media di training, learning rate coseno e statistiche dei pesi LoRA.}
+\end{figure}
+
+\subsection{Run B: 2000 immagini, 30 epoche, scheduler coseno}
+\textbf{Risultato.} Validazione a $0{,}13190$ ($-4{,}69\%$). All'epoca 20 era già a $-4{,}55\%$: le ultime 10 epoche aggiungono circa 0{,}14 punti percentuali.
+
+\textbf{Discussione.} Allungare la run da 20 a 30 epoche cambia poco. La curva diventa quasi piatta dopo l'epoca 25, quando il learning rate del coseno è ormai sotto $10^{-5}$ e i pesi LoRA smettono di cambiare in modo significativo (valore medio assoluto $0{,}0106$). Il limite sembra quindi dipendere più dallo scheduler che dal numero di epoche. Il confronto con la run A non isola una sola causa, perché cambiano insieme il numero di aggiornamenti e la forma della curva del coseno.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runB_val.png}
+\par\medskip
+\begin{minipage}[b]{0.60\textwidth}\centering\includegraphics[width=\textwidth]{runB_bins.png}\end{minipage}\hfill
+\begin{minipage}[b]{0.34\textwidth}\centering\includegraphics[width=\textwidth]{runB_grid.png}\end{minipage}
+\caption{Run B: validazione, loss per fasce di timestep e immagini generate all'epoca 30.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runB_loss.png}
+\caption{Run B: loss media di training, learning rate coseno e statistiche dei pesi LoRA.}
+\end{figure}
+
+\subsection{Run C: 2000 immagini, 30 epoche, learning rate costante}
+\textbf{Motivazione.} Esperimento con cambio scheduler: sostituire lo scheduler coseno con un learning rate fisso, tenendo le altre configurazioni uguali alla run B.
+
+\textbf{Risultato.} Validazione a $0{,}13058$ ($-5{,}64\%$), cioè circa un punto percentuale meglio della run B. La differenza è visibile a tutti i timestep (Tab.~\ref{tab:pert}). A differenza della run B, la curva scende ancora un poco nelle ultime epoche (da $0{,}13073$ a $0{,}13058$ tra le epoche 29 e 30) e i pesi LoRA continuano a crescere.
+
+\textbf{Discussione.} Il risultato è coerente con l'ipotesi che nella run B il coseno spenga l'apprendimento prima che il modello abbia finito di imparare. Un learning rate costante ha anche un limite pratico: non c'è un punto naturale di arresto e le epoche finali possono essere meno stabili.
+
+\textbf{Nota sul grafico.} Nel pannello del learning rate del grafico di training il titolo riporta ancora ``Cosine Scheduler'': è solo un'errore di etichetta da correggere nello script.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runC_loss.png}
+\caption{Run C: loss media di training (rumorosa), learning rate (costante dopo il warm-up) e statistiche dei pesi LoRA.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runC_val.png}
+\par\medskip
+\begin{minipage}[b]{0.60\textwidth}\centering\includegraphics[width=\textwidth]{runC_bins.png}\end{minipage}\hfill
+\begin{minipage}[b]{0.34\textwidth}\centering\includegraphics[width=\textwidth]{runC_grid.png}\end{minipage}
+\caption{Run C: validazione, loss per fasce di timestep e immagini generate all'epoca 30.}
+\end{figure}
+
+\subsection{Run D: 5000 immagini, 30 epoche, scheduler coseno}
+\textbf{Risultato.} È il miglior risultato finora: validazione a $0{,}12644$ ($-8{,}64\%$), quasi il doppio del miglioramento delle run da 2000 immagini. Il guadagno si vede a tutti i timestep, anche ai bassi ($-9{,}0\%$ a $t=50$, contro $-4{,}2\%$ della run B). All'epoca 20 la run era già a $-8{,}03\%$. La curva si appiattisce dopo l'epoca 25, come nella run B.
+
+\textbf{Discussione.} Con più dati il modello migliora anche sulle immagini mai viste: questo indica che il limite delle run precedenti era in parte la quantità di dati. Il confronto con la run B non è però pulito: la run D ha 2{,}5 volte più immagini e quindi anche 2{,}5 volte più aggiornamenti (18750 contro 7500), dato che le epoche sono le stesse. Per avere un confronto con numero di aggiornamenti servono una run con 5000 immagini e 12 epoche (circa 7500 aggiornamenti, come la run B) o una con 2000 immagini e 75 epoche (circa 18750).
+Le curve di training e di validazione per fascia scendono insieme e la validazione non risale: non ci sono segni di overfitting. Solo nella fascia dei timestep alti (667--999) la loss di training cala più di quella di validazione (circa $-11\%$ contro $-6\%$, con la media mobile). La curva della loss in questa fascia presenta però un'elevata varianza (oscillazioni ampie), quindi la differenza non è abbastanza grande da essere letta come un divario reale.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runD_val.png}
+\par\medskip
+\begin{minipage}[b]{0.60\textwidth}\centering\includegraphics[width=\textwidth]{runD_bins.png}\end{minipage}\hfill
+\begin{minipage}[b]{0.34\textwidth}\centering\includegraphics[width=\textwidth]{runD_grid.png}\end{minipage}
+\caption{Run D: validazione, loss per fasce di timestep e immagini generate all'epoca 30.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runD_loss.png}
+\caption{Run D: loss media di training, learning rate coseno e statistiche dei pesi LoRA.}
+\end{figure}
+
+\subsection{Run E: 5000 immagini, 30 epoche, senza caption (addestramento non condizionato)}
+\label{sec:RUN E}
+\textbf{Motivazione.} Verificare se il modello impara anche senza testo. 
+La run è identica, per configurazione, alla run D (5000 immagini, 30 epoche, coseno, 18750 aggiornamenti, noise offset 0{,}05), ma con il prompt vuoto in training e in validazione.
+
+\textbf{Risultato.} Validazione da $0{,}13824$ (SDXL base con prompt vuoto) a $0{,}12659$ ($-8{,}42\%$), 
+con il minimo all'ultima epoca. È simili alla run con caption attive (D) ($-8{,}64\%$): la differenza (circa 0{,}2 punti percentuali). L'andamento è regolare: $-4{,}40\%$ all'epoca 5, $-6{,}80\%$ alla 15, $-7{,}80\%$ alla 20, $-8{,}31\%$ alla 25.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$t$ & SDXL base (E) & Run E & Variazione E & Variazione D\\\midrule
+50 & $0{,}3069$ & $0{,}2798$ & $-8{,}8\%$ & $-9{,}0\%$\\
+150 & $0{,}2982$ & $0{,}2762$ & $-7{,}4\%$ & $-7{,}5\%$\\
+300 & $0{,}1521$ & $0{,}1405$ & $-7{,}7\%$ & $-7{,}8\%$\\
+500 & $0{,}0524$ & $0{,}0479$ & $-8{,}6\%$ & $-9{,}0\%$\\
+700 & $0{,}0155$ & $0{,}0128$ & $-17{,}4\%$ & $-18{,}7\%$\\
+900 & $0{,}0043$ & $0{,}0024$ & $-44{,}0\%$ & $-49{,}8\%$\\\midrule
+Media & $0{,}13824$ & $0{,}12659$ & $-8{,}42\%$ & $-8{,}64\%$\\\bottomrule
+\end{tabular}
+\caption{Run E (senza caption) contro run D (con caption): loss di validazione per timestep.}
+\end{table}
+
+\textbf{Discussione.}
+\begin{itemize}
+\item \textbf{Il modello impara anche senza testo.} Tutte le immagini del dataset sono heightmap, senza prompt il modello impara semplicemente la distribuzione dell'intero dataset. La caption serve a scegliere \emph{quale} terreno generare.
+\item \textbf{La loss non vede il vantaggio della caption.} La variazione media è quasi identica (circa $-8{,}4\%$ contro $-8{,}6\%$). L'unica differenza che sembra uscire dal rumore è a $t=900$ ($-44{,}0\%$ contro $-49{,}8\%$): potrebbe indicare che la caption aiuta di più quando l'immagine è quasi tutta rumore. Questa è un'ipotesi su una singola esecuzione.
+\item \textbf{Le curve per fascia} scendono insieme a quelle di validazione (a fine run circa $-5{,}1\%$, $-4{,}3\%$ e $-5{,}3\%$ in validazione, per le tre fasce); la fascia alta di training è molto rumorosa, come nelle altre run.
+\end{itemize}
+
+\textbf{Immagini generate.} La Fig.~\ref{fig:unc} mostra 8 seed con prompt vuoto per SDXL base e per le epoche 15, 20, 25 e 30. SDXL base, senza prompt, genera immagini casuali (stanze, edifici, illustrazioni). 
+Già all'epoca 15 le immagini diventano terreni simili al nostro dataset: rilievi con rumore, montagne e, in alcuni casi, strutture circolari simili a crateri. Dalle epoche 15 a 30 la disposizione generale resta quasi la stessa per ogni seed e cambiano soprattutto contrasto e dettaglio; la validazione, che migliora fino all'epoca 30, indica quest'ultima come la migliore. La ripetizioni di alcuni elementi (per esempio zone scure) in seed diversi, può suggerire una varietà limitata. Le strutture alluvionali sono meno riconoscibili delle altre (seguendo l'ipotesi precedente). 
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{runE_grid.png}
+\caption{Run E (senza caption): immagini generate con prompt vuoto e 8 seed, per SDXL base e le epoche 15, 20, 25 e 30.}\label{fig:unc}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runE_val.png}
+\par\medskip
+\begin{minipage}[b]{0.60\textwidth}\centering\includegraphics[width=\textwidth]{runE_bins.png}\end{minipage}
+\caption{Run E: validazione e loss per fasce di timestep.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{runE_loss.png}
+\caption{Run E: loss media di training, learning rate coseno e statistiche dei pesi LoRA.}
+\end{figure}
+
+\subsection{Sintesi e conclusioni}
+\begin{itemize}
+\item \textbf{Il modello impara.} In tutte le run la validazione scende rispetto a SDXL base e non risale: non c'è overfitting.
+\item \textbf{Più dati aiutano.} Da 2000 a 5000 immagini il miglioramento passa da circa $-4{,}7\%$ a $-8{,}6\%$, anche se in parte per più aggiornamenti.
+\item \textbf{Lo scheduler conta.} Il coseno rallenta troppo presto: con learning rate costante la run da 2000 immagini migliora di circa un punto percentuale. Da confermare.
+\item \textbf{Epoche oltre la 25 servono poco} con il coseno: la curva è piatta.
+\item \textbf{La loss di training non basta.} Va letta insieme alla validazione e alle immagini generate.
+\end{itemize}
+
+\paragraph{Suggerimento per i prossimi passi:}
+(i) possibile run di confronto per separare l'effetto dei dati o effetto degli aggiornamenti (ad esempio ripetere il training con 5000 immagini $\times$ 12 epoche, oppure 2000 $\times$ 75); (ii) learning rate costante su 5000 immagini; (iii) verifica del controllo del prompt sulle immagini generate; (iv) run con 7500 e 10000 immagini (condizionato e non).
+
+\end{document}

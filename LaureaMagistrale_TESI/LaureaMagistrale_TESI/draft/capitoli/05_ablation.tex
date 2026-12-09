@@ -1,0 +1,49 @@
+\chapter{Studi di ablation sul metodo}\label{cap:abl}
+Questo capitolo riporta gli esperimenti sulle scelte del metodo di Fase~3, compresi quelli con esito negativo. Tutte le run usano LoRA di rango 16, warm-up 5\%, batch 4 con accumulation 2 e noise offset 0{,}05, e la stessa validazione (Cap.~\ref{cap:metodo}). Le percentuali sono variazioni della loss di validazione rispetto a SDXL base, più sono negative meglio è.
+
+\section{Le run}
+\begin{table}[ht]\centering\small
+\begin{tabular}{@{}llrrrrr@{}}\toprule
+Run & Scheduler & Immagini & Epoche & Aggiornamenti & Validazione finale & vs base\\\midrule
+A & coseno & 2000 & 20 & 5000 & 0{,}13252 & $-4{,}24\%$\\
+B & coseno & 2000 & 30 & 7500 & 0{,}13190 & $-4{,}69\%$\\
+C & costante & 2000 & 30 & 7500 & 0{,}13058 & $-5{,}64\%$\\
+D & coseno & 5000 & 30 & 18750 & 0{,}12644 & $-8{,}64\%$\\\bottomrule
+\end{tabular}
+\caption{Run con caption. Gli aggiornamenti sono immagini$/8$ per epoca. In tutte la validazione migliore è all'ultima epoca.}\label{tab:runs}
+\end{table}
+\paragraph{Come leggere la validazione.} Il timestep $t$ indica quanto rumore è aggiunto all'immagine ($t=50$ quasi pulita, $t=900$ quasi solo rumore). Il miglioramento percentuale è enorme ai timestep alti ($\approx -48\%$ a $t=900$) ma questi pesano poco sulla media, dominata dai timestep bassi: $t=50$ e $t=150$ valgono circa il 73\%. Per questo la media migliora di pochi punti, e le run si distinguono soprattutto ai timestep bassi (a $t=50$ da $-3{,}8\%$ della run A a $-9{,}0\%$ della D).
+\TODO{Inserire le tabelle per timestep (valori assoluti e percentuali) dal documento sulle run.}
+Ogni configurazione è stata addestrata una sola volta, senza fissare il seed del training: differenze di circa 1 punto percentuale non vanno lette come reali.
+
+\section{Numero di epoche}
+Con lo scheduler coseno, passare da 20 a 30 epoche (run A contro B) migliora poco ($-4{,}24\%$ contro $-4{,}69\%$). La curva diventa quasi piatta dopo l'epoca 25, quando il learning rate è sotto $10^{-5}$ e i pesi LoRA non cambiano più in modo apprezzabile. Il confronto non isola una sola causa, perché cambiano insieme aggiornamenti e forma della curva.
+\begin{figure}[ht]\centering
+\includegraphics[width=0.92\textwidth]{r30_validation.png}
+\caption{Validazione per epoca, run B.}
+\end{figure}
+
+\section{Scheduler: coseno contro learning rate costante}\label{sec:abl-sched}
+Richiesto dal relatore: stesso setup della run B, con learning rate costante dopo il warm-up. La run C raggiunge $-5{,}64\%$, circa un punto meglio della B, e continua a scendere nelle ultime epoche, con pesi LoRA che crescono (valore medio assoluto $0{,}0123$ contro $0{,}0106$). Coerente con l'ipotesi che il coseno spenga l'apprendimento troppo presto. Il guadagno è al limite di ciò che si può interpretare con una sola esecuzione: va confermato.
+
+\section{Dimensione del dataset}
+Da 2000 a 5000 immagini la validazione passa da $-4{,}69\%$ (B) a $-8{,}64\%$ (D), con miglioramento a tutti i timestep, anche ai bassi ($-9{,}0\%$ a $t=50$ contro $-4{,}2\%$). Più dati aiutano, ma il confronto non è pulito: la run D ha anche 2{,}5 volte più aggiornamenti, perché le epoche sono le stesse. Per separare gli effetti servono 5000 immagini con 12 epoche (circa 7500 aggiornamenti) oppure 2000 con 75.
+\TODO{Run con 7500 e 10000 immagini.}
+
+\section{Caption: evoluzione e addestramento non condizionato}
+L'evoluzione delle caption (Tab.~\ref{tab:caption}) è stata guidata dal limite di 77 token: la versione 1 superava il limite e il modello perdeva le informazioni finali.
+
+\paragraph{Addestramento senza caption (run E).} Stessa configurazione della run D (5000 immagini, 30 epoche, coseno, noise offset 0{,}05), ma con il prompt vuoto in training e in validazione. La validazione scende da $0{,}13824$ a $0{,}12659$ ($-8{,}42\%$), quasi come con le caption ($-8{,}64\%$): la differenza è sotto la soglia interpretabile con una sola esecuzione. Solo a $t=900$ la differenza sembra uscire dal rumore ($-44{,}0\%$ contro $-49{,}8\%$).
+Il modello impara anche senza testo perché tutte le immagini sono heightmap: senza prompt apprende la distribuzione dell'intero dataset. La caption serve a scegliere quale terreno generare, e la loss media non lo misura.
+Con prompt vuoto e otto seed, SDXL base genera immagini casuali (stanze, edifici, illustrazioni), mentre dalla epoca 15 il modello fine-tuned genera terreni con rilievi, creste e strutture simili a crateri (Fig.~\ref{fig:unc}); i coni alluvionali sono meno riconoscibili. Le epoche 15--30 differiscono poco nella disposizione generale, e alcuni motivi si ripetono tra seed diversi: la varietà è limitata.
+\begin{figure}[ht]\centering
+\includegraphics[width=\textwidth]{runE_grid.png}
+\caption{Run senza caption: immagini generate con prompt vuoto e 8 seed, per SDXL base e le epoche 15, 20, 25 e 30 (anteprime a 8 bit).}\label{fig:unc}
+\end{figure}
+\TODO{Verificare se il prompt controlla davvero il risultato nella run con caption (altezza alta contro bassa) e non in quella non condizionata; quantificare la varietà delle immagini generate.}
+
+\section{Loss di training e timestep}
+La loss media di training è risultata troppo rumorosa per mostrare la convergenza (la variazione tra epoche consecutive è circa il 2\% della media). Per questo si sono introdotte la loss per fasce di timestep e la validazione. Le curve di training e di validazione per fascia scendono insieme e la validazione non risale: non ci sono segni di overfitting. Solo nella fascia dei timestep alti la loss di training cala più di quella di validazione, ma quella fascia è molto rumorosa e la differenza non è interpretabile come un divario reale.
+
+\section{Alternativa scartata: GAN}
+Descritta nella Fase~2: addestramento veloce ma nessun apprendimento. \TODO{Eventuali risultati quantitativi.}

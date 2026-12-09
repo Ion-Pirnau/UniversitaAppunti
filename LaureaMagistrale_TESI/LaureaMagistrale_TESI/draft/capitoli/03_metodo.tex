@@ -1,0 +1,147 @@
+\chapter{Metodo e implementazione}\label{cap:metodo}
+\section{Organizzazione del lavoro e motivazioni}
+Il lavoro è stato svolto per fasi successive, ciascuna motivata dai limiti della precedente (Tab.~\ref{tab:fasi}).
+La modellazione manuale dei terreni (Fase~0) non scala e non permette di costruire un dataset ampio; per questo si è sviluppato un generatore procedurale parametrico (Fase~1), che produce dati in quantità e con parametri noti.
+Prima di scegliere il modello generativo si sono studiati i modelli di diffusione e il fine-tuning efficiente (Fase~2), perché riaddestrare da zero un modello di grandi dimensioni non è realistico con le risorse disponibili.
+I dati procedurali sono poi usati per il fine-tuning (Fase~3).
+Le Fasi~4 e~5 verificano se le strutture presenti nei terreni sono riconoscibili automaticamente, sia nei dati procedurali sia in quelli generati.
+Ogni sezione seguente raccoglie le scelte tecniche della fase, comprese quelle poi scartate.
+\begin{table}[H]\centering
+\begin{tabular}{@{}clp{8cm}@{}}\toprule
+Fase & Stato & Contenuto\\\midrule
+0 & fatta & Modellazione manuale in Blender dei terreni della prima raccolta dati (.off)\\
+1 & fatta & Sistema procedurale parametrico e dataset\\
+2 & fatta & Studio dei modelli di diffusione (LDM) e di LoRA\\
+3 & in corso & Fine-tuning di SDXL sui dati della Fase 1, conversione in mesh e TIF\\
+4 & da fare & Segmentazione (SAM~2/SAM~3)\\
+5 & da fare & Detection e classificazione delle strutture\\\bottomrule
+\end{tabular}
+\caption{Fasi del lavoro.}\label{tab:fasi}
+\end{table}
+
+%=====================================================================
+\section{Fase 0: ricostruzione manuale in Blender}
+\subsection{Dati di partenza}
+I dati forniti sono in formato \texttt{.tiff} (mappe di elevazione) e \texttt{.off} (mesh).
+\subsection{Riproduzione in Blender}
+I terreni sono stati riprodotti con una semplice modellazione manuale in Blender, per capire la morfologia delle strutture (montagne, crateri, coni alluvionali, erosione) e avere un riferimento visivo per le fasi successive.
+\subsection{Limiti}
+Ogni terreno richiede lavoro umano: l'approccio non permette di costruire un dataset ampio, da cui la Fase~1.
+\TODO{Aggiungere 1--2 immagini dei terreni riprodotti.}
+
+%=====================================================================
+\section{Fase 1: sistema procedurale parametrico}
+\subsection{Versione 3D diretta (abbandonata)}
+La prima versione modellava il terreno direttamente come ambiente 3D con i \emph{Geometry Nodes} di Blender 4.2.
+Ha portato a complicazioni, in particolare per i coni alluvionali: la loro forma e il posizionamento dipendono dalla direzione di discesa, dalla base dei rilievi e dalle intersezioni con altre strutture, vincoli difficili da controllare in uno spazio 3D libero.
+\subsection{Architettura ibrida 2.5D}
+Dopo un confronto con il relatore si è scelto un approccio \textbf{2.5D}: si ragiona sul piano $(x,y)$, dove si calcolano campi scalari, e solo alla fine si assegna a ogni punto la quota $z=f(x,y)$ con un'unica operazione (\texttt{Set Position}).
+Il terreno è quindi una funzione che a ogni punto associa una sola altezza, cioè una heightmap; non si rappresentano grotte o strapiombi.
+Ogni struttura è un Node Group isolato, le cui altezze si sommano o si mascherano alla fine.
+\subsection{Set di feature}
+\begin{itemize}
+\item \textbf{Montagne:} distanza dei punti da una curva (cresta) a cui è applicato del rumore, con una funzione di decadimento a potenza che produce un profilo a campana.
+\item \textbf{Crateri:} punti distribuiti con algoritmo Poisson Disk e profilo radiale (scavo del bacino e rialzo del bordo) definito da una curva.
+\item \textbf{Coni alluvionali:} motore vettoriale (direzione tra apice e punto, distanza frontale e laterale, limite angolare, distorsione del dominio con rumore per evitare bordi rettilinei) e posizionamento automatico alla base dei rilievi, con i coni orientati verso valle secondo il gradiente.
+\end{itemize}
+\subsection{Erosione morfologica}
+L'erosione idraulica simulata fisicamente richiede algoritmi iterativi troppo onerosi per un flusso procedurale in tempo reale. Si è usata quindi un'erosione morfologica: un campo di rumore ad alto contrasto crea canali sottili, viene mascherato per non scavare le pianure e il risultato, moltiplicato per un parametro di profondità, è sottratto alla quota.
+\subsection{Blending geologico e maschere}
+Ogni Node Group scrive una maschera binaria. L'ordine di somma segue la logica geologica: terreno base e montagne, poi crateri, infine coni alluvionali (con massimo, perché sono sedimenti che colmano gli avvallamenti). Le creste legano la propria altezza alle maschere di crateri e coni per un'integrazione fluida.
+\subsection{Parametri, automazione ed esportazione}
+\begin{itemize}
+\item Il nodo di input espone molti parametri (altezze, scale, seed, attivazione delle feature).
+\item Uno script Python usa la libreria \texttt{bpy} per aprire il file Blender, leggere i parametri da un file \texttt{JSON} e scriverli nel nodo di input (Fig.~\ref{fig:pipe}).
+\item La griglia di punti su cui si genera il terreno ($512\times512$ nei Geometry Nodes) è indipendente dalla risoluzione dell'immagine esportata.
+\item Il rendering è salvato in \texttt{.EXR}, che conserva più informazione (utile per modelli a 32 bit); una conversione produce PNG a 16 bit, il formato usato da SDXL.
+\item La normalizzazione dell'altezza è assoluta, in un intervallo $[h_{\min},h_{\max}]$ fissato nei nodi, per mantenere la stessa scala in tutto il dataset.
+\item Due modalità: \textbf{FIXED} (un rendering con i valori scelti) e \textbf{RANDOM} (usata per il dataset: $N$ rendering con parametri campionati in intervalli definiti con prove preliminari).
+\end{itemize}
+\TODO{Decidere se la splatmap RGB (maschere per i game engine) resta o diventa sviluppo futuro.}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=8mm and 10mm,
+  box/.style={draw,rounded corners,align=center,minimum width=3cm,minimum height=1.0cm,fill=blue!6},
+  obox/.style={box,fill=green!10}, arr/.style={-{Stealth[length=2.2mm]},thick}]
+\node[box] (json) {File \texttt{JSON}\\(parametri)};
+\node[box,right=of json] (py) {Script Python\\(\texttt{bpy})};
+\node[box,right=of py] (blend) {File \texttt{.blend}\\Geometry Nodes};
+\node[obox,below=of json] (cap) {Caption \texttt{.txt}};
+\node[obox,below=of py] (png) {PNG 16 bit};
+\node[box,below=of blend] (exr) {Rendering \texttt{.EXR}};
+\draw[arr] (json)--(py); \draw[arr] (py)--(blend); \draw[arr] (blend)--(exr);
+\draw[arr] (exr)--(png); \draw[arr] (json)--(cap);
+\end{tikzpicture}
+\caption{Pipeline di generazione: i parametri del \texttt{JSON} sono scritti nel nodo di input tramite \texttt{bpy}; il rendering produce un \texttt{.EXR}, convertito in PNG a 16 bit, e per ogni rendering viene salvata anche la caption.}\label{fig:pipe}
+\end{figure}
+\subsection{Dataset e caption}
+Il dataset è passato da 2000 a 5000 immagini; si prevede di arrivare a 7500 e 10000. Per la validazione sono tenute da parte 150 immagini non presenti nel training.
+Per ogni rendering la pipeline salva un file \texttt{.txt} con la caption. Il tokenizer di SDXL accetta al massimo 77 token (compresi quelli speciali) e taglia il testo oltre questo limite: questo vincolo ha guidato tre versioni (Tab.~\ref{tab:caption}).
+\begin{table}[H]\centering\small
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}\toprule
+Versione & Forma & Vantaggi & Svantaggi\\\midrule
+1 & Feature e, per ognuna, i suoi input con valore numerico (es.\ \texttt{MOUNTAIN, HEIGHT: 10.0})
+  & Lettura e scrittura dirette dal \texttt{JSON}
+  & Troppi token: un valore come \texttt{10.0} è in genere diviso in più token. Oltre i 77 token il modello perdeva le ultime informazioni\\
+2 & Intervalli a parole (\texttt{VERY LOW}, \texttt{LOW}, \texttt{MEDIUM}, \texttt{HIGH}, \dots)
+  & Nessun token speso sui numeri
+  & Ripetizioni: il nome della feature compariva anche nei suoi input (es.\ \texttt{MOUNTAIN, MOUNTAIN LENGTH})\\
+3 & \texttt{heightmap terrain, FEATURE, RANGE CARATTERISTICA, \dots}
+  & Breve, senza ripetizioni
+  & Si perde il valore esatto, resta il livello\\\bottomrule
+\end{tabularx}
+\caption{Evoluzione delle caption. La versione 3 è quella in uso.}\label{tab:caption}
+\end{table}
+Esempio: \texttt{heightmap terrain, mountains, low height, low steepness, very low width, alluvial fan, high length, medium angle}.
+
+Le caption sono poi ottimizzate da uno script che lavora su ogni file \texttt{.txt}, con due operazioni.
+\begin{itemize}
+\item \textbf{Rimozione dei parametri poco informativi:} si eliminano i parametri tecnici o che non descrivono la forma del terreno (rumore di base e secondario, campo di forza, scala delle montagne, raggio interno ed esterno dei vulcani).
+\item \textbf{Rimozione dei prefissi ridondanti:} dal nome di ogni attributo si toglie il nome della feature (\texttt{mountain}, \texttt{crater}, \texttt{erosion}, \texttt{fan}), perché è già indicato una volta all'inizio del gruppo.
+\end{itemize}
+L'elenco completo dei parametri e della loro presenza nelle caption è nell'Appendice~\ref{app:json}.
+
+%=====================================================================
+\section{Fase 2: studio dei modelli di diffusione e di LoRA}
+\subsection{Studio della letteratura}
+Si sono studiati i modelli di diffusione latente~\cite{rombach2022ldm}, SDXL~\cite{podell2023sdxl} e LoRA~\cite{hu2021lora}, e i lavori sui terreni (MESA~\cite{borne2025mesa}, Terrain Diffusion Network~\cite{hu2023tdn}). I dettagli sono nel Capitolo~\ref{cap:bg}.
+\subsection{Alternativa valutata e scartata: GAN}
+Per via dei costi di SDXL si è provata una GAN, un modello più semplice, con l'idea di passare in seguito a StyleGAN (un'evoluzione più avanzata, con rete di mappatura dello spazio latente e controllo dello stile). L'addestramento era molto più veloce, ma il modello non migliorava, cioè non imparava terreni credibili.
+\TODO{Riportare configurazione e risultati del test sulle GAN, se disponibili.}
+\subsection{Scelta: SDXL con fine-tuning LoRA}
+Dopo un confronto con il relatore e un'analisi dello stato dell'arte si è scelto di tornare a SDXL con LoRA e caption attive. Le GAN restano uno sviluppo futuro.
+
+%=====================================================================
+\section{Fase 3: fine-tuning di SDXL con LoRA}
+\subsection{Risorse di calcolo}
+Su laptop, 10 epoche su 300 immagini hanno richiesto più di 10 ore, con surriscaldamento. Si è quindi usato \TODO{cluster universitario: indicare GPU e tempi}.
+\subsection{Configurazione dell'addestramento}
+\begin{table}[H]\centering
+\begin{tabular}{@{}ll@{}}\toprule
+Parametro & Valore\\\midrule
+Modello base & SDXL base 1.0\\
+LoRA & rango 16, $\alpha=16$; \texttt{to\_q}, \texttt{to\_k}, \texttt{to\_v}, \texttt{to\_out.0}\\
+Ottimizzatore & AdamW 8-bit\\
+Learning rate & $10^{-4}$, warm-up 5\%, scheduler coseno oppure costante\\
+Batch & 4, gradient accumulation 2 (8 campioni per aggiornamento)\\
+Noise offset & 0{,}05 (training e validazione)\\
+Latenti & VAE SDXL originale in fp32, precalcolati e salvati su disco\\\bottomrule
+\end{tabular}
+\caption{Configurazione di addestramento.}
+\end{table}
+\subsection{Addestramento con e senza caption}
+Con caption, il modello è condizionato dal testo. Il primo addestramento era \emph{non condizionato}, cioè senza caption: poiché SDXL è un modello testo--immagine, questo toglie il controllo sul risultato. Nella variante senza caption si usa il prompt vuoto e guidance 1{,}0, e la LoRA ignora i prompt; i valori di loss non sono confrontabili con quelli delle run con caption.
+\subsection{Protocollo di valutazione}
+\paragraph{Perché la loss media di training non basta.}
+SDXL predice il rumore a un timestep scelto a caso a ogni passo, e il valore della loss dipende molto dal timestep (circa $0{,}30$ a $t=50$, circa $0{,}003$ a $t=900$). La media di un'epoca mescola valori diversi, è rumorosa e la sua variabilità decresce come $1/\sqrt{N}$.
+\paragraph{Loss per fasce di timestep.} Tre fasce (0--333, 334--666, 667--999), con riferimento pari alla media delle prime 3 epoche e media mobile su 3 epoche.
+\paragraph{Validazione su immagini mai viste.} 150 immagini fuori dal training, timestep fissi $\{50,150,300,500,700,900\}$, rumore e seed fissi; l'epoca~0 corrisponde a SDXL base (valore $0{,}13839$ in tutte le run). La loss di validazione è la media su questi sei timestep.
+\paragraph{Inferenza e generazione qualitativa.} Si usano i pesi salvati per generare terreni con caption simili a quelle del training: più prompt e più seed, VAE fp32 e PNG a 16 bit, con gli stessi prompt e seed a ogni epoca. Senza caption varia solo il seed.
+\subsection{Conversione per l'uso finale}
+\TODO{Heightmap$\to$mesh e GeoTIFF per i geologi, rendering, uso in game engine.}
+
+%=====================================================================
+\section{Fase 4: segmentazione}
+\DAFARE{4} \TODO{Metodo con SAM~2 e SAM~3 (\cite{ravi2024sam2,carion2025sam3}); maschere sui terreni procedurali e generati.}
+
+\section{Fase 5: detection e classificazione}
+\DAFARE{5} \TODO{Bounding box contro maschere, classi di strutture, immagini della Fase 1 e della Fase 3.}

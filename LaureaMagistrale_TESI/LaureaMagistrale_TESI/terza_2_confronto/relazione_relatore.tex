@@ -1,0 +1,223 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{xcolor}
+\usepackage{babel}
+\babelprovide[import,main]{italian}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+% Segnaposto da sostituire prima dell'invio
+\newcommand{\TODO}[1]{\textcolor{red}{[\textbf{DA COMPLETARE:} #1]}}
+
+\newcommand{\eps}{\boldsymbol{\epsilon}}
+
+\title{Fine-tuning LoRA di SDXL su heightmap:\\
+analisi della loss, loss per fasce di timestep e validazione}
+\author{Ion Pirnau}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Questa relazione descrive il lavoro svolto sul fine-tuning LoRA di Stable Diffusion XL (SDXL) su heightmap. Dopo aver osservato che la loss media per epoca è piatta e a dente di sega, ho aggiunto al codice: (i) il calcolo della loss di training per fasce di timestep, (ii) una validazione a timestep e rumore fissi su 150 immagini mai viste in training e (iii) la generazione di immagini con più prompt e più seed. Riporto i risultati della run da 20 epoche su 2000 immagini, la lettura dei grafici, le mie ipotesi e i prossimi passi. Concludo con alcune domande per capire quali misure ritiene sufficienti per stabilire se il modello sta imparando.
+\end{abstract}
+
+%--------------------------------------------------------------------
+\section{Contesto}
+%--------------------------------------------------------------------
+Sto facendo il fine-tuning, con \emph{Low-Rank Adaptation} (LoRA)~\cite{hu2021lora}, del modello SDXL~\cite{podell2023sdxl} per generare heightmap di terreni a partire da caption testuali. Configurazione: rango 16, moduli target \texttt{to\_q}, \texttt{to\_k}, \texttt{to\_v}, \texttt{to\_out.0}, learning rate $10^{-4}$ con scheduler coseno e warm-up del 5\%, batch size 4 con gradient accumulation 2. Il dataset contiene 2000 heightmap PNG a 16 bit generate con Blender, con caption.
+
+\paragraph{Materiale disponibile.}
+\begin{itemize}[leftmargin=*]
+\item Immagini generate e risultati della run da 20 epoche su 2000 immagini: \href{https://drive.google.com/drive/folders/16fXN5KQYJqGWLfb6Fg97AmlZpnRBYwUX?usp=sharing}{Google Drive}.
+\item Codice: nuovo branch su \href{https://github.com/Ion-Pirnau/MasterStage26-IP/tree/feature/trainLoRaSdxl}{GitHub}.
+\end{itemize}
+
+\paragraph{Nota sulle run.}
+I dati della run da 30 epoche su 2000 immagini sono andati persi per problemi tecnici. La sto rifacendo, quindi i risultati qui riportati si riferiscono alla sola run da 20 epoche.
+
+%--------------------------------------------------------------------
+\section{Il problema di partenza}
+%--------------------------------------------------------------------
+SDXL è un modello di diffusione latente~\cite{rombach2022ldm}. A ogni passo di training si estraggono un timestep $t\in\{0,\dots,999\}$ e un rumore $\eps\sim\mathcal{N}(0,\mathbf{I})$, e si costruisce il latente rumoroso secondo il processo forward di DDPM~\cite{ho2020ddpm}:
+\begin{equation}
+\mathbf{x}_t=\sqrt{\bar\alpha_t}\,\mathbf{x}_0+\sqrt{1-\bar\alpha_t}\,\eps .
+\end{equation}
+La rete predice il rumore e la loss è l'errore quadratico medio
+\begin{equation}
+\mathcal{L}=\mathbb{E}_{\mathbf{x}_0,\,t,\,\eps}\Big[\big\|\eps-\eps_\theta(\mathbf{x}_t,t,\mathbf{c})\big\|^2\Big],
+\end{equation}
+con $\mathbf{c}$ il condizionamento testuale (caption).
+
+La \texttt{average\_loss} per epoca che registravo era piatta e a dente di sega. La mia interpretazione è che questo sia atteso, per due motivi distinti:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Dipendenza dal timestep.} La difficoltà del compito cambia molto con $t$: nella mia validazione la loss vale circa $0{,}30$ a $t=50$ e circa $0{,}003$ a $t=900$, due ordini di grandezza di differenza.
+\item \textbf{Campionamento casuale.} Timestep e rumore sono estratti a caso a ogni step, quindi la loss di un batch è una stima rumorosa del valore atteso. Questa varianza è nota in letteratura e motiva lavori sulla riduzione della varianza e sul campionamento dei timestep~\cite{nichol2021improved,kingma2021vdm}.
+\end{enumerate}
+Inoltre il fine-tuning parte da un modello già molto addestrato e la loss ha un limite inferiore non nullo: i miglioramenti attesi sono piccoli in valore relativo, quindi una curva quasi piatta non implica da sola che il modello non impari.
+
+%--------------------------------------------------------------------
+\section{Cosa ho implementato nel codice}
+%--------------------------------------------------------------------
+\subsection{Loss di training per fasce di timestep}
+\textbf{Motivo.} La media per epoca mescola campioni con timestep molto diversi e quindi con scale di loss molto diverse; il risultato dipende da quale mix di timestep è capitato in quell'epoca. Separare i campioni per fascia rende ogni curva coerente nella scala e permette di seguire il miglioramento relativo di ciascuna fascia.
+
+\textbf{Come.} Calcolo la loss per campione (\texttt{reduction="none"}, media sulle dimensioni canale e spaziali) e la accumulo in $n$ fasce:
+\[
+\text{bin}(t)=\min\!\Big(\Big\lfloor \tfrac{t\,n}{T}\Big\rfloor,\,n-1\Big),\qquad T=1000 .
+\]
+Nella run analizzata $n=3$ (fasce $0$--$333$, $334$--$666$, $667$--$999$). Il log originale (\texttt{loss\_history.csv}) è stato mantenuto e il nuovo è scritto in un file separato (\texttt{loss\_history\_bins.csv}), così i due sono confrontabili.
+
+\subsection{Validazione su 150 heightmap mai viste}
+Ho preparato 150 nuove heightmap, con caption, che il modello non ha mai usato in training. Per ogni checkpoint salvato, uno script dedicato calcola la stessa MSE sul rumore ma con:
+\begin{itemize}[leftmargin=*]
+\item timestep fissi $t\in\{50,150,300,500,700,900\}$;
+\item rumore con seed fisso, identico per ogni checkpoint;
+\item nessun calcolo di gradienti e quindi \textbf{nessun aggiornamento dei pesi} (la validazione non è un secondo training);
+\item stessa normalizzazione delle altezze e stesse caption del training; il \texttt{noise\_offset}, se usato in training, viene applicato anche in validazione perché modifica il bersaglio della loss.
+\end{itemize}
+L'epoca 0 corrisponde a SDXL base, con LoRA disattivato; i risultati vengono salvati in un CSV (\texttt{validation\_history.csv}).
+
+\subsection{Generazione di immagini con più prompt e più seed}
+Oltre alle metriche numeriche, durante il fine-tuning e a posteriori genero immagini per le epoche scelte, con più prompt e più seed (ora 4 prompt $\times$ 3 seed per epoca), con gli stessi seed e prompt per tutte le epoche, così da confrontare direttamente come cambia lo stesso campione al procedere del training. Ho inoltre cambiato la decodifica: uso il VAE originale di SDXL in float32 e salvo direttamente PNG a 16 bit a un solo canale, invece di una decodifica a 8 bit, per non perdere la precisione delle heightmap.
+
+%--------------------------------------------------------------------
+\section{Risultati della run da 20 epoche (2000 immagini)}
+%--------------------------------------------------------------------
+In tutti i grafici l'asse $y$ è la variazione percentuale rispetto alla \textbf{media delle prime 3 epoche}, scelta al posto dell'epoca 1 perché la prima epoca è un punto rumoroso e usarla da sola esagera il miglioramento successivo. Lo 0\% è il livello iniziale e i valori negativi sono miglioramenti. Il colore identifica la fascia di timestep: blu $0$--$333$ (bassi), arancione $334$--$666$ (medi), verde $667$--$999$ (alti).
+
+\subsection{Figura~\ref{fig:bins}: solo training per fasce}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_train_bins.png}
+\caption{Variazione percentuale della loss di training per fascia di timestep.}
+\label{fig:bins}
+\end{figure}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Linee sottili e trasparenti con pallini}: il valore grezzo di ogni epoca per la fascia. È la misura reale ed è molto rumorosa; nella fascia alta passa da circa $+7{,}7\%$ (epoca 1) a circa $-10\%$.
+\item \textbf{Linee continue spesse}: media mobile su 3 epoche degli stessi valori, per leggere il trend (parte dall'epoca 3).
+\item \textbf{Linea punteggiata grigia}: la \texttt{average\_loss} complessiva usata finora, per confronto. Scende solo di circa $1\%$ e oscilla.
+\end{itemize}
+Alla fine la media mobile è circa $-0{,}9\%$ (fascia bassa), $-2{,}6\%$ (media) e $-6{,}2\%$ (alta): le fasce alte migliorano di più in relativo, ma sono anche le più rumorose.
+
+\subsection{Figura~\ref{fig:val}: training e validazione}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_train_val.png}
+\caption{Come in Figura~\ref{fig:bins}, con la validazione (tratteggio con quadrati) raggruppata sulle stesse fasce.}
+\label{fig:val}
+\end{figure}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Linee tratteggiate con quadrati}: la loss di validazione per epoca, raggruppata sulle fasce del training. I sei timestep fissi sono assegnati alla fascia che li contiene: la fascia bassa ne contiene tre ($50$, $150$, $300$), la media uno solo ($500$) e l'alta due ($700$ e $900$). È un'approssimazione: si confrontano i trend, non i valori assoluti.
+\item La validazione è liscia e quasi monotona, termina a circa $-0{,}8\%$, $-1{,}6\%$ e $-4{,}2\%$ e raggiunge un plateau tra le epoche 16 e 18, in coincidenza con il learning rate coseno che tende a zero.
+\end{itemize}
+
+\subsection{Figura~\ref{fig:comb}: confronto completo}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_combined.png}
+\caption{Training per fasce (linee continue), validazione per fasce (tratteggiate) e \texttt{average\_loss} (punteggiata grigia).}
+\label{fig:comb}
+\end{figure}
+Il grafico unisce i due precedenti. Le due misure, indipendenti, mostrano lo stesso ordine di miglioramento: \textbf{fascia alta $>$ media $>$ bassa}. La validazione, su immagini mai viste, non risale mai nelle 20 epoche: non vedo segni di overfitting in questo intervallo. La \texttt{average\_loss} è rumorosa perché mescola le tre fasce, mentre la validazione dà un segnale "pulito". In complesso, la loss di validazione scende di circa $4\%$ rispetto al modello base.
+
+\subsection{Cosa non ritengo di poter concludere}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Assenza di underfitting.} Una validazione che non risale esclude l'overfitting, non l'underfitting: il plateau può dipendere dal learning rate che va a zero e non dal fatto che il modello abbia raggiunto la sua capacità.
+%\item \textbf{Divario training/validazione.} Nella fascia alta il divario ($-6{,}2\%$ contro $-4{,}2\%$) rientra nel rumore del training (circa $3\%$ per epoca, circa $2\%$ su una media di 3 epoche). Per quantificarlo bisognerà valutare con circa 150 immagini \emph{di training} con gli stessi timestep e rumore fissi.
+\item \textbf{Riduzione del rumore per fasce.} Nella run, il rumore residuo (deviazione standard delle differenze consecutive diviso $\sqrt2$, in \% della media) è $1{,}4\%$ per la fascia bassa contro $1{,}8\%$ della \texttt{average\_loss}, ma $2{,}5\%$ e $3{,}3\%$ per le fasce media e alta. La mia ipotesi di partenza è quindi confermata solo in parte.
+\item \textbf{Qualità delle heightmap generate.} La loss misura la capacità di predire il rumore, non la qualità o la plausibilità del terreno generato.
+\end{itemize}
+
+%--------------------------------------------------------------------
+\section{Le mie ipotesi}
+%--------------------------------------------------------------------
+\begin{enumerate}[leftmargin=*]
+\item \emph{La validazione indica che il training procede correttamente, senza overfitting.} Valida entro le 20 epoche; non posso invece escludere l'underfitting, e il confronto con il training va fatto in modo deterministico.
+\item \emph{Il rumore della curva di training dipende dal campionamento casuale di timestep e rumore.} Lo ritengo la causa principale, in accordo con la letteratura sulla varianza della loss~\cite{nichol2021improved,kingma2021vdm}. È una proprietà della procedura di training, non del modello.
+\item \emph{Calcolare la loss per fasce di timestep rende la curva meno rumorosa.} Separa le scale e rende le curve confrontabili, ma ogni fascia ha meno campioni per epoca: con 2000 immagini e 3 fasce restano circa 670 campioni per fascia, e le fasce alte restano rumorose.
+\item \emph{Il modello ha imparato la struttura delle heightmap anche con prompt diversi.} Finora lo vedo solo dall'ispezione visiva delle immagini generate; non l'ho ancora dimostrato con misure quantitative (statistiche delle altezze o altro).
+\item \emph{Un dataset più ampio darà più varietà di feature (posizione, dimensione, numerosità) e curve più stabili.} Vedi la sezione~\ref{sec:next}.
+\end{enumerate}
+
+%--------------------------------------------------------------------
+\section{Possibili soluzioni e miglioramenti}
+%--------------------------------------------------------------------
+\begin{itemize}[leftmargin=*]
+\item \textbf{Validazione a timestep fissi} su 150 heightmap mai viste in training (già implementata): è la misura più robusta contro il rumore del campionamento.
+\item \textbf{Stessa valutazione su 150 immagini prese dal training}, con gli stessi timestep e lo stesso rumore fissi: confrontandola con la validazione si misura il divario di generalizzazione a parità di modalità di misura.
+%\item \textbf{Media mobile o EMA} sulla loss di training per leggere il trend.
+\item \textbf{Più fasce di timestep}, tenendo presente che ogni fascia riceve meno campioni.
+\item \textbf{Noise offset}~\cite{guttenberg2023offset}: aiuta il controllo della media globale (basse frequenze), utile per le heightmap. Non riduce il rumore della loss e cambia il bersaglio: le run con offset diversi non sono confrontabili tra loro.
+%\item \textbf{Ponderazione della loss per timestep} (Min-SNR~\cite{hang2023minsnr}, P2~\cite{choi2022p2}, ~\cite{karras2022edm}) e campionamento dei timestep per importanza~\cite{nichol2021improved}: riducono la varianza o bilanciano i contributi, ma cambiano l'obiettivo di training.
+\item \textbf{Metriche quantitative sulle immagini generate}, oltre alla loss (Potrebbe essere utile?).
+\end{itemize}
+
+%--------------------------------------------------------------------
+\section{Prossimi passi e aumento del dataset}\label{sec:next}
+%--------------------------------------------------------------------
+Sto procedendo ad aumentare il dataset. Il piano è:
+\begin{enumerate}[leftmargin=*]
+\item rifare la run da 30 epoche su 2000 immagini, seguendo gli stessi passi della run da 20 epoche (loss per fasce, validazione, generazione di immagini);
+\item poi eseguire una run su 5000 immagini, quindi su 7500 e infine su 10000.
+\end{enumerate}
+
+\paragraph{Perché mi aspetto curve più stabili con più dati.}
+La loss media di un'epoca è una media su $N$ campioni, ognuno con il proprio timestep e rumore casuali. Se la loss del singolo campione ha varianza $\sigma^2$, la varianza della media è $\sigma^2/N$ e la sua deviazione standard scende come $1/\sqrt{N}$. La Tabella~\ref{tab:n} riporta la riduzione attesa della componente di rumore dovuta al campionamento, rispetto a 2000 immagini.
+
+\begin{table}[H]
+\centering
+\caption{Deviazione standard attesa della media per epoca, relativa a $N=2000$}
+\label{tab:n}
+\begin{tabular}{rrr}
+\toprule
+$N$ & $\sqrt{2000/N}$ & Riduzione \\
+\midrule
+2000  & 1{,}00 & --- \\
+5000  & 0{,}63 & $-37\%$ \\
+7500  & 0{,}52 & $-48\%$ \\
+10000 & 0{,}45 & $-55\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Va precisato che:
+\begin{itemize}[leftmargin=*]
+\item il rumore del singolo step non cambia: si riduce solo la varianza della media per epoca;
+\item la media di un'epoca è calcolata mentre i pesi si aggiornano, e questa componente non si riduce con più dati;
+\item il miglioramento reale del modello è piccolo (circa $-4\%$ in validazione), quindi la curva sarà meno frastagliata;
+\item con più dati aumenta anche il numero di step per epoca: se learning rate ed epoche restano invariati il modello compie più aggiornamenti, e il confronto con la run da 2000 immagini non è a parità di step.
+\end{itemize}
+Oltre alla stabilità della curva, un dataset più ampio dovrebbe aumentare la varietà di posizione, dimensione e numerosità delle strutture, e ridurre il rischio di overfitting; è un'aspettativa da verificare con la validazione.
+
+%--------------------------------------------------------------------
+\section{Domande}
+%--------------------------------------------------------------------
+\begin{enumerate}[leftmargin=*]
+\item La loss di validazione a timestep e rumore fissi, insieme alla loss per fasce, è sufficiente ed è utile secondo lei per definire e studiare se il modello stia imparando?
+\item L'ispezione delle immagini generate con più prompt e seed è sufficiente come conferma, o ritiene necessarie metriche quantitative sulle heightmap (per esempio statistiche delle altezze)? Quali consiglia?
+\item Conferma l'ordine dei passi previsto (30 epoche su 2000 immagini, poi 5000, 7500 e 10000)? Preferirebbe a parità di numero di step o di numero di epoche?
+%\item Le sembra utile introdurre una ponderazione dei timestep o il campionamento per importanza, oppure è meglio mantenere l'obiettivo standard per ora?
+\end{enumerate}
+
+%--------------------------------------------------------------------
+\begin{thebibliography}{99}
+\bibitem{ho2020ddpm} J.~Ho, A.~Jain, P.~Abbeel. \emph{Denoising Diffusion Probabilistic Models}. NeurIPS 2020. arXiv:\href{https://arxiv.org/abs/2006.11239}{2006.11239}.
+\bibitem{nichol2021improved} A.~Nichol, P.~Dhariwal. \emph{Improved Denoising Diffusion Probabilistic Models}. ICML 2021. arXiv:\href{https://arxiv.org/abs/2102.09672}{2102.09672}.
+\bibitem{kingma2021vdm} D.~P.~Kingma, T.~Salimans, B.~Poole, J.~Ho. \emph{Variational Diffusion Models}. NeurIPS 2021. arXiv:\href{https://arxiv.org/abs/2107.00630}{2107.00630}.
+\bibitem{rombach2022ldm} R.~Rombach, A.~Blattmann, D.~Lorenz, P.~Esser, B.~Ommer. \emph{High-Resolution Image Synthesis with Latent Diffusion Models}. CVPR 2022. arXiv:\href{https://arxiv.org/abs/2112.10752}{2112.10752}.
+\bibitem{podell2023sdxl} D.~Podell et al. \emph{SDXL: Improving Latent Diffusion Models for High-Resolution Image Synthesis}. 2023. arXiv:\href{https://arxiv.org/abs/2307.01952}{2307.01952}.
+\bibitem{hu2021lora} E.~J.~Hu et al. \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR 2022. arXiv:\href{https://arxiv.org/abs/2106.09685}{2106.09685}.
+%\bibitem{karras2022edm} T.~Karras, M.~Aittala, T.~Aila, S.~Laine. \emph{Elucidating the Design Space of Diffusion-Based Generative Models}. NeurIPS 2022. arXiv:\href{https://arxiv.org/abs/2206.00364}{2206.00364}.
+%\bibitem{choi2022p2} J.~Choi et al. \emph{Perception Prioritized Training of Diffusion Models}. CVPR 2022. arXiv:\href{https://arxiv.org/abs/2204.00227}{2204.00227}.
+%\bibitem{hang2023minsnr} T.~Hang et al. \emph{Efficient Diffusion Training via Min-SNR Weighting Strategy}. ICCV 2023. arXiv:\href{https://arxiv.org/abs/2303.09556}{2303.09556}.
+\bibitem{guttenberg2023offset} N.~Guttenberg. \emph{Diffusion with Offset Noise}. Crosslabs blog, 2023 (non è un articolo).
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,481 @@
+\documentclass[11pt, a4paper]{article}
+
+% ---------------------------------------------------
+% Pacchetti (stessa impostazione del documento sulla pipeline Blender)
+% ---------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[italian]{babel}
+\usepackage[
+    backend=biber, 
+    style=numeric, 
+    language=italian,
+    sortcites=true
+]{biblatex}
+\addbibresource{../../references_general/riferimenti_sdxl.bib}
+\usepackage{amsmath, amsfonts, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{pgfplots}
+\usepackage[a4paper, top=3cm, bottom=3cm, left=3cm, right=3cm]{geometry}
+\usepackage[colorlinks=true, linkcolor=blue!50!black, citecolor=blue!50!black, urlcolor=blue!50!black]{hyperref}
+
+\pgfplotsset{compat=1.17}
+\pgfplotsset{
+  every axis/.append style={
+    /pgf/number format/.cd, use comma, 1000 sep={\,},
+    grid=major, grid style={gray!25},
+    tick label style={font=\small}, label style={font=\small},
+    legend style={font=\small}
+  }
+}
+\definecolor{cblue}{HTML}{2A6F97}
+\definecolor{corange}{HTML}{D9822B}
+\definecolor{cgrey}{HTML}{7A7A7A}
+
+% Etichette di affidabilita' usate nel testo
+\newcommand{\tagD}{\textsuperscript{\textbf{[D]}}}  % derivato/calcolato dall'autore
+\newcommand{\tagP}{\textsuperscript{\textbf{[P]}}}  % proposta, non supportata da letteratura
+
+% Stile codice
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegray},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true, keepspaces=true, showstringspaces=false,
+    captionpos=b, tabsize=2, frame=single, rulecolor=\color{gray!50}
+}
+\lstset{style=mystyle}
+
+\captionsetup{font=small, labelfont=bf}
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% ---------------------------------------------------
+% FRONTESPIZIO
+% ---------------------------------------------------
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\scshape\LARGE Documentazione Tecnica \par}
+    \vspace{1cm}
+    {\huge\bfseries Stable Diffusion XL: architettura, addestramento, vantaggi e limiti per la sintesi di terreni geologici\par}
+    \vspace{1.5cm}
+    {\Large \itshape Revisione della letteratura e piano sperimentale - Versione 1.0\par}
+    \vfill
+    {\large \today\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ---------------------------------------------------
+\section{Introduzione e criteri di affidabilit\`a}
+% ---------------------------------------------------
+Questo documento descrive la pipeline procedurale in Blender: dopo aver generato heightmap, l'obiettivo \`e valutare se e come un modello di diffusione latente, in particolare \textbf{Stable Diffusion XL (SDXL)}, possa essere adattato a produrre terreni sintetici. Il documento riassume cosa dicono i lavori originali su architettura, addestramento, fine-tuning, punti di forza e limiti, e propone un piano sperimentale per il caso d'uso del progetto.
+
+\paragraph{Come leggere le affermazioni.} Ogni affermazione tecnica \`e accompagnata da una citazione, e i dati numerici riportati dai paper sono stati letti sulle pagine arXiv o nei testi originali durante la stesura (il dettaglio delle letture e i punti non verificati sono nella Sez.~\ref{sec:limiti}). Due marcatori distinguono ci\`o che non proviene direttamente da una fonte:
+\begin{itemize}
+    \item \tagD\ \textbf{derivato}: calcolo o deduzione dell'autore a partire da dati citati (il calcolo \`e mostrato);
+    \item \tagP\ \textbf{proposta}: scelta progettuale o ipotesi sperimentale \emph{non} supportata dalla letteratura citata, da verificare con esperimenti.
+\end{itemize}
+I paper citati sono in gran parte da arXiv.
+
+\paragraph{Sintesi.}
+\begin{itemize}
+    \item SDXL \`e un modello di diffusione latente con una UNet da 2,6 miliardi di parametri, circa tre volte pi\`u grande di Stable Diffusion 1.x/2.x (Tab.~\ref{tab:confronto}) \cite{podell2023sdxl}.
+    \item Riaddestrarlo da zero \`e fuori portata per una tesi (Sez.~\ref{sec:training}); il percorso realistico \`e il fine-tuning efficiente, ad esempio con LoRA \cite{hu2021lora}.
+    \item Esiste letteratura direttamente rilevante: MESA \cite{borne2025mesa} adatta una Stable Diffusion alle mappe di elevazione; Terrain Diffusion Network \cite{hu2023tdn} usa la diffusione per terreni con guida da schizzi.
+    \item Il rischio principale non \`e la qualit\`a visiva ma la \emph{validit\`a geometrica}: SDXL genera immagini, non campi di quota con garanzie fisiche (Sez.~\ref{sec:pro-contro}).
+    \item La valutazione richiede metriche di dominio oltre a FID \cite{heusel2017fid}, perch\'e le heightmap non sono immagini naturali (Sez.~\ref{sec:piano}).
+\end{itemize}
+
+% ---------------------------------------------------
+\section{Fondamenti dei modelli di diffusione latente}
+% ---------------------------------------------------
+
+\subsection{Diffusione e rimozione del rumore}
+I modelli di diffusione probabilistici \cite{ho2020ddpm} definiscono un processo in avanti che aggiunge gradualmente rumore gaussiano a un dato $x_0$:
+\begin{equation}
+q(x_t \mid x_{t-1}) = \mathcal{N}\!\left(x_t;\ \sqrt{1-\beta_t}\,x_{t-1},\ \beta_t \mathbf{I}\right),
+\qquad
+x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon,\quad \varepsilon\sim\mathcal{N}(0,\mathbf{I}),
+\end{equation}
+con $\bar\alpha_t=\prod_{s=1}^{t}(1-\beta_s)$. Una rete $\varepsilon_\theta$ viene addestrata a predire il rumore aggiunto, minimizzando
+\begin{equation}
+L_{\text{simple}} = \mathbb{E}_{t,x_0,\varepsilon}\!\left[\,\left\lVert \varepsilon - \varepsilon_\theta(x_t,t)\right\rVert^2\right].
+\end{equation}
+Nel lavoro originale, su CIFAR-10 non condizionato, gli autori riportano un Inception score di 9,46 e un FID di 3,17 \cite{ho2020ddpm}.
+
+La Figura~\ref{fig:schedule} mostra $\bar\alpha_t$ per uno schedule lineare con $T=1000$ e $\beta_t$ da $10^{-4}$ a $0{,}02$ (valori dello schedule del lavoro originale).
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.85\textwidth, height=6.2cm, xlabel={Passo $t$}, ylabel={Frazione di varianza},
+  xmin=0, xmax=1000, ymin=0, ymax=1.02, legend style={at={(0.97,0.5)}, anchor=east}, legend cell align=left]
+\addplot[cblue, very thick] coordinates {(0,1.00000) (25,0.99156) (50,0.97102) (75,0.93912) (100,0.89702) (125,0.84618) (150,0.78832) (175,0.72530) (200,0.65904) (225,0.59139) (250,0.52409) (275,0.45867) (300,0.39642) (325,0.33836) (350,0.28520) (375,0.23740) (400,0.19515) (425,0.15841) (450,0.12699) (475,0.10053) (500,0.07859) (525,0.06067) (550,0.04625) (575,0.03481) (600,0.02588) (625,0.01900) (650,0.01377) (675,0.00986) (700,0.00697) (725,0.00486) (750,0.00335) (775,0.00228) (800,0.00153) (825,0.00102) (850,0.00067) (875,0.00043) (900,0.00028) (925,0.00017) (950,0.00011) (975,0.00007) (1000,0.00004)};
+\addlegendentry{segnale $\bar\alpha_t$}
+\addplot[corange, very thick, dashed] coordinates {(0,0.00000) (25,0.00844) (50,0.02898) (75,0.06088) (100,0.10298) (125,0.15382) (150,0.21168) (175,0.27470) (200,0.34096) (225,0.40861) (250,0.47591) (275,0.54133) (300,0.60358) (325,0.66164) (350,0.71480) (375,0.76260) (400,0.80485) (425,0.84159) (450,0.87301) (475,0.89947) (500,0.92141) (525,0.93933) (550,0.95375) (575,0.96519) (600,0.97412) (625,0.98100) (650,0.98623) (675,0.99014) (700,0.99303) (725,0.99514) (750,0.99665) (775,0.99772) (800,0.99847) (825,0.99898) (850,0.99933) (875,0.99957) (900,0.99972) (925,0.99983) (950,0.99989) (975,0.99993) (1000,0.99996)};
+\addlegendentry{rumore $1-\bar\alpha_t$}
+\end{axis}
+\end{tikzpicture}
+\caption{Frazione di segnale e di rumore al passo $t$ con schedule lineare di \textcite{ho2020ddpm}. \textbf{Calcolato dall'autore}\tagD\ (prodotto cumulato numerico). Con questi parametri $\bar\alpha_T\approx 4{,}0\cdot10^{-5}$: a $t=T$ resta una frazione piccola ma non nulla di segnale.}
+\label{fig:schedule}
+\end{figure}
+
+\subsection{Spazio latente}
+Un \emph{Latent Diffusion Model} (LDM) esegue la diffusione nello spazio latente di un autoencoder preaddestrato anzich\'e nello spazio dei pixel, riducendo il costo di calcolo e mantenendo il dettaglio visivo; il condizionamento (testo, box, ecc.) \`e inserito con strati di cross-attention \cite{rombach2022ldm}. Per SDXL a $1024\times1024$ pixel il latente \`e $128\times128\times4$ (fattore di sottocampionamento spaziale 8): da $1024\cdot1024\cdot3=3\,145\,728$ valori si passa a $128\cdot128\cdot4=65\,536$, cio\`e \textbf{48 volte meno valori}\tagD.
+
+\subsection{Classifier-free guidance}
+Nella \emph{classifier-free guidance} si addestra congiuntamente un modello condizionato e uno non condizionato e se ne combinano le stime \cite{ho2022cfg}:
+\begin{equation}
+\tilde\varepsilon_\theta(z_\lambda,c) = (1+w)\,\varepsilon_\theta(z_\lambda,c) - w\,\varepsilon_\theta(z_\lambda),
+\end{equation}
+dove $w=0$ recupera il modello condizionato non guidato e valori maggiori aumentano la fedelt\`a al condizionamento riducendo la diversit\`a. Algebricamente\tagD\ l'espressione equivale a $\varepsilon_u + s\,(\varepsilon_c-\varepsilon_u)$ con $s=1+w$, forma usata da molte implementazioni (tra cui \texttt{diffusers}) per il parametro \texttt{guidance\_scale}. Ne segue che, in fase di addestramento, una parte dei prompt va lasciata vuota per far apprendere anche il ramo non condizionato: lo script SDXL di \texttt{diffusers} usa a questo scopo \texttt{--proportion\_empty\_prompts=0.2} \cite{diffusers_sdxl_readme}.
+
+% ---------------------------------------------------
+\section{Stable Diffusion XL}
+% ---------------------------------------------------
+
+\subsection{Architettura}
+Gli autori di SDXL \cite{podell2023sdxl} descrivono una UNet circa tre volte pi\`u grande delle versioni precedenti, ottenuta soprattutto con pi\`u blocchi di attenzione e un contesto di cross-attention pi\`u ampio grazie a un secondo text encoder. Il confronto riportato nel paper (Tabella~1 dell'originale) \`e riprodotto in Tab.~\ref{tab:confronto}.
+
+\begin{table}[ht]
+\centering
+\small
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}CCC@{}}
+\toprule
+ & \textbf{SDXL} & \textbf{SD 1.4/1.5} & \textbf{SD 2.0/2.1} \\
+\midrule
+Parametri UNet & 2,6 mld & 860 M & 865 M \\
+Blocchi transformer per livello & [0, 2, 10] & [1, 1, 1, 1] & [1, 1, 1, 1] \\
+Moltiplicatori di canale & [1, 2, 4] & [1, 2, 4, 4] & [1, 2, 4, 4] \\
+Text encoder & CLIP ViT-L e OpenCLIP ViT-bigG & CLIP ViT-L & OpenCLIP ViT-H \\
+Dimensione del contesto & 2048 & 768 & 1024 \\
+Embedding testuale aggregato (\emph{pooled}) & OpenCLIP ViT-bigG & -- & -- \\
+\bottomrule
+\end{tabularx}
+\caption{Confronto tra SDXL e le versioni precedenti di Stable Diffusion. Fonte: \textcite{podell2023sdxl}.}
+\label{tab:confronto}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=0.7\textwidth, height=6cm, bar width=28pt, ymin=0, ymax=3100,
+  symbolic x coords={SD 1.4/1.5, SD 2.0/2.1, SDXL}, xtick=data, enlarge x limits=0.25,
+  ylabel={Parametri UNet (milioni)},
+  nodes near coords={\pgfmathprintnumber[fixed, precision=0, use comma, 1000 sep={\,}]{\pgfplotspointmeta}},
+  nodes near coords style={font=\small}]
+\addplot[fill=cblue!80, draw=cblue] coordinates {(SD 1.4/1.5,860) (SD 2.0/2.1,865) (SDXL,2600)};
+\end{axis}
+\end{tikzpicture}
+\caption{Parametri della UNet. Dati da \textcite{podell2023sdxl}. Il rapporto SDXL/SD~1.x \`e $2600/860\approx3{,}0$\tagD, coerente con l'affermazione degli autori di una UNet circa tre volte pi\`u grande. Il grafico riguarda la sola UNet: il numero totale di parametri della pipeline (con text encoder e VAE) non \`e riportato in questa tabella.}
+\label{fig:unet}
+\end{figure}
+
+Due osservazioni si ricavano dalla tabella. Primo, la dimensione del contesto 2048 \`e coerente con la concatenazione dei due encoder testuali ($768+1280$\tagD). Secondo, con zero blocchi transformer al livello a risoluzione pi\`u alta, l'attenzione viene applicata solo ai livelli pi\`u profondi, dove le mappe latenti hanno meno elementi \tagD.
+
+\subsection{Micro-condizionamenti e multi-aspect training}
+Il paper introduce tre accorgimenti di addestramento \cite{podell2023sdxl}:
+\begin{itemize}
+    \item \textbf{Condizionamento sulla dimensione originale}: altezza e larghezza dell'immagine originale, codificate con feature di Fourier e sommate all'embedding del timestep, evitano di scartare o ridimensionare le immagini piccole; in inferenza si pu\`o impostare la risoluzione apparente desiderata.
+    \item \textbf{Condizionamento sul ritaglio}: gli offset di crop $(c_{\text{top}}, c_{\text{left}})$ sono campionati uniformemente durante il caricamento dei dati e passati come condizionamento; in inferenza si impostano a $(0,0)$ per ottenere soggetti centrati.
+    \item \textbf{Multi-aspect ratio}: le immagini sono raggruppate in \emph{bucket} con numero di pixel vicino a $1024^2$ e lati multipli di 64; ogni batch usa un solo bucket.
+\end{itemize}
+
+\subsection{Autoencoder migliorato}
+L'autoencoder di SDXL ha la stessa architettura di quello di Stable Diffusion originale ma \`e riaddestrato da zero con un batch pi\`u grande e media mobile esponenziale dei pesi \cite{podell2023sdxl}. Le metriche di ricostruzione riportate sono in Tab.~\ref{tab:vae}.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & \textbf{PSNR} $\uparrow$ & \textbf{SSIM} $\uparrow$ & \textbf{rFID} $\downarrow$ \\
+\midrule
+SD-VAE 1.x & 23,4 & 0,69 & 5,0 \\
+SDXL-VAE   & 24,7 & 0,73 & 4,4 \\
+\bottomrule
+\end{tabular}
+\caption{Qualit\`a di ricostruzione dell'autoencoder. Fonte: \textcite{podell2023sdxl}. Anche il VAE migliore ha un rFID non nullo: la compressione latente introduce una perdita di dettaglio.}
+\label{tab:vae}
+\end{table}
+
+\subsection{Modello di rifinitura e rumore}
+Un secondo modello, nello stesso spazio latente, specializzato su dati di alta qualit\`a e alta risoluzione, viene applicato ai latenti del modello base con una procedura di tipo SDEdit; \`e un passaggio opzionale che migliora sfondi e volti \cite{podell2023sdxl}. Lo schedule \`e discreto a 1000 passi e durante l'addestramento multi-aspect gli autori usano \emph{offset noise} con livello 0,05, dichiarando che la formulazione a tempo discreto lo richiede per risultati esteticamente piacevoli.
+
+\subsection{Valutazione riportata dagli autori}
+Nello studio con utenti riportato nel paper, le immagini di SDXL con rifinitura sono state preferite nel 48,44\% dei casi, SDXL base nel 36,93\%, Stable Diffusion 1.5 nel 7,91\% e 2.1 nel 6,71\% \cite{podell2023sdxl} (Fig.~\ref{fig:userstudy}). Lo studio \`e condotto dagli stessi autori del modello e riguarda immagini fotografiche e artistiche da prompt testuali, non terreni.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[xbar, width=0.8\textwidth, height=5.4cm, bar width=14pt, xmin=0, xmax=58,
+  symbolic y coords={SD 2.1, SD 1.5, SDXL base, SDXL + rifinitura}, ytick=data,
+  xlabel={Preferenze nello studio utente (\%)},
+  nodes near coords={\pgfmathprintnumber[fixed, fixed zerofill, precision=2, use comma]{\pgfplotspointmeta}},
+  nodes near coords style={font=\small}, enlarge y limits=0.2]
+\addplot[fill=cblue!80, draw=cblue] coordinates {(6.71,SD 2.1) (7.91,SD 1.5) (36.93,SDXL base) (48.44,SDXL + rifinitura)};
+\end{axis}
+\end{tikzpicture}
+\caption{Preferenze degli utenti nello studio condotto dagli autori di SDXL. Dati da \textcite{podell2023sdxl}.}
+\label{fig:userstudy}
+\end{figure}
+
+% ---------------------------------------------------
+\section{Addestramento}\label{sec:training}
+% ---------------------------------------------------
+
+\subsection{Addestramento di SDXL come descritto nel paper}
+Il paper riporta una pretraining in pi\`u fasi di risoluzione crescente \cite{podell2023sdxl}:
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}clcc@{}}
+\toprule
+\textbf{Fase} & \textbf{Risoluzione} & \textbf{Passi} & \textbf{Batch} \\
+\midrule
+1 & $256\times256$ & 600\,000 & 2048 \\
+2 & $512\times512$ & 200\,000 & n.d. \\
+3 & multi-aspect, area $\approx1024^2$ & n.d. & n.d. \\
+\bottomrule
+\end{tabular}
+\caption{Fasi di addestramento riportate. \emph{n.d.}: non indicato nel testo consultato. Nella fase~1 il modello vede $2048\times600\,000=1{,}23\cdot10^{9}$ campioni\tagD.}
+\label{tab:fasi}
+\end{table}
+
+La scelta di partire da risoluzioni basse ha una motivazione di costo: il numero di elementi del latente cresce con l'area dell'immagine, quindi con la risoluzione di lato $R$ il lavoro per immagine \`e proporzionale a $(R/256)^2$ (Fig.~\ref{fig:costo}). Si tratta di una stima di proporzionalit\`a\tagD, non di una misura di tempo reale: il costo effettivo dipende anche dalla struttura dell'attenzione e dall'hardware.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=0.65\textwidth, height=5.6cm, bar width=26pt, ymin=0, ymax=19,
+  symbolic x coords={256, 512, 1024}, xtick=data, enlarge x limits=0.3,
+  xlabel={Lato dell'immagine (pixel)}, ylabel={Costo relativo per immagine},
+  nodes near coords={\pgfmathprintnumber[fixed, precision=0, use comma]{\pgfplotspointmeta}$\times$},
+  nodes near coords style={font=\small}]
+\addplot[fill=corange!80, draw=corange] coordinates {(256,1) (512,4) (1024,16)};
+\end{axis}
+\end{tikzpicture}
+\caption{Costo relativo per immagine, proporzionale al numero di elementi del latente $\propto R^2$. \textbf{Stima dell'autore}\tagD, normalizzata a $256\times256$.}
+\label{fig:costo}
+\end{figure}
+
+\paragraph{Implicazione.} Replicare questo addestramento \`e irrealistico per un singolo laureando (il solo primo stadio coinvolge oltre un miliardo di campioni con batch 2048). Il lavoro MESA, che specializza una Stable Diffusion su dati di elevazione, usa 8 GPU A100, batch 128 e 80\,000 iterazioni a partire da pesi preaddestrati \cite{borne2025mesa}: anche questo \`e un ordine di grandezza sopra una singola GPU consumer. Il percorso praticabile \`e quindi il \textbf{fine-tuning efficiente} di un modello preaddestrato.
+
+\subsection{Strategie di fine-tuning}
+\begin{table}[ht]
+\centering
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}p{2.1cm}XXp{1.6cm}@{}}
+\toprule
+\textbf{Metodo} & \textbf{Cosa si addestra} & \textbf{Note} & \textbf{Fonte} \\
+\midrule
+Full fine-tuning & Tutti i pesi della UNet & Massima flessibilit\`a ma memoria elevata; la guida \texttt{diffusers} avverte che potrebbe non girare su una GPU come la Tesla T4 & \cite{diffusers_sdxl_readme} \\
+LoRA & Matrici a basso rango aggiunte ai layer, pesi originali congelati & Meno parametri addestrabili e meno memoria; nessuna latenza aggiuntiva in inferenza rispetto agli adapter & \cite{hu2021lora} \\
+DreamBooth & Fine-tuning su poche immagini di un soggetto, con \emph{prior preservation loss} & Pensato per personalizzare un soggetto specifico; non per apprendere una distribuzione di dataset intera\tagD & \cite{ruiz2022dreambooth} \\
+ControlNet & Copia dell'encoder collegata con convoluzioni inizializzate a zero; modello originale bloccato & Aggiunge condizioni spaziali (bordi, profondit\`a, segmentazione); robusto con dataset da meno di 50k a oltre 1M immagini & \cite{zhang2023controlnet} \\
+\bottomrule
+\end{tabularx}
+\caption{Principali strategie di adattamento di un modello di diffusione preaddestrato.}
+\label{tab:finetune}
+\end{table}
+
+\paragraph{LoRA.} Per un peso $W_0\in\mathbb{R}^{d\times k}$, LoRA lo mantiene congelato e apprende un aggiornamento di rango ridotto $\Delta W = BA$, con $B\in\mathbb{R}^{d\times r}$, $A\in\mathbb{R}^{r\times k}$ e $r\ll\min(d,k)$ \cite{hu2021lora}. I parametri addestrabili diventano $r(d+k)$ invece di $dk$. Nel caso di GPT-3 175B, gli autori riportano una riduzione di circa 10\,000 volte dei parametri addestrabili e di circa 3 volte della memoria GPU rispetto al fine-tuning completo con Adam; \textbf{questi numeri valgono per GPT-3 e non vanno trasferiti a SDXL}. Per un layer quadrato con $d=k=1280$ (valore scelto come esempio\tagD) la frazione di parametri addestrabili \`e $2r/d$, mostrata in Fig.~\ref{fig:lora}: con $r=8$ si addestra l'1,25\% dei pesi del layer ($20\,480$ contro $1\,638\,400$).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.8\textwidth, height=6cm, xmode=log, log basis x=2, ymode=log,
+  xtick={1,2,4,8,16,32,64,128}, xticklabels={1,2,4,8,16,32,64,128},
+  ytick={0.1,1,10}, yticklabels={0{,}1,1,10}, ymin=0.1, ymax=40,
+  xlabel={Rango $r$}, ylabel={Parametri addestrabili del layer (\%)}]
+\addplot[cblue, very thick, mark=*] coordinates {(1,0.15625) (2,0.3125) (4,0.625) (8,1.25) (16,2.5) (32,5) (64,10) (128,20)};
+\end{axis}
+\end{tikzpicture}
+\caption{Frazione di parametri addestrabili di un layer $1280\times1280$ al variare del rango LoRA: $100\cdot 2r/d$. \textbf{Calcolo dell'autore}\tagD; $d=1280$ \`e un valore di esempio, non il valore di un layer specifico di SDXL.}
+\label{fig:lora}
+\end{figure}
+
+\subsection{Configurazione di riferimento negli script \texttt{diffusers}}
+La guida di addestramento SDXL di \texttt{diffusers} fornisce due comandi di esempio, riassunti in Tab.~\ref{tab:ricetta} \cite{diffusers_sdxl_readme}. Entrambi usano il VAE \texttt{madebyollin/sdxl-vae-fp16-fix} perch\'e il VAE originale di SDXL pu\`o soffrire di instabilit\`a numerica in mezza precisione. Il documento non indica il rango LoRA e non riporta valori di VRAM: questi vanno misurati sulla GPU del progetto (Sez.~\ref{sec:piano}).
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Parametro} & \textbf{Full fine-tuning} & \textbf{LoRA} \\
+\midrule
+Risoluzione & 512 & 1024 \\
+Batch per dispositivo & 1 & 1 \\
+Gradient accumulation & 4 & -- \\
+Gradient checkpointing & s\`i & no \\
+Ottimizzatore & Adam a 8 bit & non specificato \\
+Learning rate & $10^{-6}$ & $10^{-4}$ \\
+Precisione mista & fp16 & fp16 \\
+Durata & 10\,000 passi & 2 epoche \\
+Prompt vuoti & 20\% & -- \\
+\bottomrule
+\end{tabular}
+\caption{Impostazioni degli esempi ufficiali (dataset di esempio: immagini con didascalie BLIP). Fonte: \textcite{diffusers_sdxl_readme}.}
+\label{tab:ricetta}
+\end{table}
+
+\begin{lstlisting}[language=bash, float=tbp, basicstyle=\ttfamily\scriptsize, caption={Comando LoRA SDXL dalla guida diffusers (parametri riportati come nel documento originale).}]
+accelerate launch train_text_to_image_lora_sdxl.py \
+  --pretrained_model_name_or_path="stabilityai/stable-diffusion-xl-base-1.0" \
+  --pretrained_vae_model_name_or_path="madebyollin/sdxl-vae-fp16-fix" \
+  --dataset_name=$DATASET_NAME --caption_column="text" \
+  --resolution=1024 --random_flip \
+  --train_batch_size=1 --num_train_epochs=2 --checkpointing_steps=500 \
+  --learning_rate=1e-04 --lr_scheduler="constant" --lr_warmup_steps=0 \
+  --mixed_precision="fp16" --seed=42 \
+  --output_dir="sdxl-lora-output"
+\end{lstlisting}
+
+\subsection{Precedenti sul dominio dei terreni}
+Due lavori sono direttamente rilevanti per il progetto.
+
+\paragraph{MESA \cite{borne2025mesa}.} Latent diffusion adattata da Stable Diffusion 2.1 per generare coppie ottico/elevazione da testo, addestrata su Major TOM Core-DEM (Copernicus DEM GLO30 a 30 m accoppiato a Sentinel-2), circa 1,3 milioni di terreni di $10\times10$~km. Il VAE \`e congelato; la DEM a un canale \`e replicata su tre canali e codificata con lo stesso VAE; gli autori riportano che apprendere la DEM come canale latente aggiuntivo \`e risultato meno efficace. Training con obiettivo $v$-prediction, 8 GPU A100, batch 128, 80\,000 iterazioni, learning rate $10^{-5}$ (AdamW); campionamento DDIM a 50 passi con guidance 7. I risultati sono \textbf{solo qualitativi}: gli autori dichiarano che non esistono benchmark per la modellazione testuale di terreni. Il paper non specifica normalizzazione e profondit\`a in bit della DEM.
+
+\paragraph{Terrain Diffusion Network \cite{hu2023tdn}.} Propone la diffusione per superare i limiti dei GAN nella generazione di terreni (scarso controllo e diversit\`a), con guida da schizzi (fiumi, creste, bacini, vette) e uno schema di denoising a pi\`u livelli con tre sintetizzatori (struttura, livello intermedio, dettaglio fine). Il dataset \`e costruito da immagini NASA di topologia.
+
+\begin{table}[ht]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{@{}p{2.5cm}XX@{}}
+\toprule
+ & \textbf{MESA \cite{borne2025mesa}} & \textbf{Questo progetto}\tagP \\
+\midrule
+Modello base & Stable Diffusion 2.1 & SDXL base 1.0 \\
+Dati & $\sim$1,3 M terreni reali (30 m) & Heightmap sintetiche da Blender (150 nella configurazione attuale) \\
+Codifica DEM & 1 canale replicato su 3, VAE congelato & Stesso schema, da validare con un test di ricostruzione \\
+Addestramento & 8 A100, batch 128, 80k iter. & LoRA su una GPU singola \\
+Valutazione & Solo qualitativa & Metriche di dominio (Sez.~\ref{sec:piano}) \\
+\bottomrule
+\end{tabularx}
+\caption{Confronto tra l'approccio di MESA e quello proposto per il progetto.}
+\label{tab:mesa}
+\end{table}
+
+% ---------------------------------------------------
+\section{Vantaggi e svantaggi}\label{sec:pro-contro}
+% ---------------------------------------------------
+
+\begin{table}[ht]
+\centering
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}XX@{}}
+\toprule
+\textbf{Vantaggi} & \textbf{Svantaggi e rischi} \\
+\midrule
+\textbf{Qualit\`a percepita}: pi\`u preferito di SD~1.5/2.1 nello studio degli autori \cite{podell2023sdxl} (studio non indipendente). &
+\textbf{Limiti dichiarati dagli autori}: mani e strutture intricate, fotorealismo, bias sociali e razziali, \emph{concept bleeding}, testo leggibile, prompt con layout complessi \cite{podell2023sdxl}. \\
+\textbf{Efficienza del latente}: la diffusione nello spazio latente riduce molto il costo rispetto ai pixel \cite{rombach2022ldm}; 48$\times$ meno valori a $1024^2$\tagD. &
+\textbf{Costo}: UNet da 2,6 mld, circa 3$\times$ SD~1.x \cite{podell2023sdxl}; il full fine-tuning pu\`o non girare su GPU come la T4 \cite{diffusers_sdxl_readme}. \\
+\textbf{Pesi e codice rilasciati}: gli autori dichiarano il rilascio di codice e pesi \cite{podell2023sdxl}. &
+\textbf{Instabilit\`a numerica}: il VAE originale pu\`o essere instabile in fp16; la guida usa un VAE corretto \cite{diffusers_sdxl_readme}. \\
+\textbf{Adattamento leggero}: LoRA riduce parametri e memoria \cite{hu2021lora}; ControlNet aggiunge condizioni spaziali, anche con segmentazioni \cite{zhang2023controlnet}. &
+\textbf{Perdita di dettaglio nel latente}: rFID del VAE pari a 4,4, non nullo \cite{podell2023sdxl}; su heightmap pu\`o appiattire il dettaglio fine\tagD. \\
+\textbf{Formati non quadrati}: il multi-aspect training evita il ritaglio forzato \cite{podell2023sdxl}. &
+\textbf{Nessuna garanzia geometrica}: l'output \`e un'immagine; coerenza fisica delle quote, continuit\`a e scala metrica non sono vincolate dall'architettura\tagD. \\
+\textbf{Precedenti sul dominio}: MESA e TDN mostrano che la diffusione latente \`e applicabile alle DEM \cite{borne2025mesa,hu2023tdn}. &
+\textbf{Mancanza di benchmark}: per i terreni non esistono benchmark standard, e MESA valuta solo qualitativamente \cite{borne2025mesa}. \\
+ &
+\textbf{Dati sintetici}: addestrare ricorsivamente su output di modelli generativi pu\`o degradare la distribuzione (\emph{model collapse}) \cite{shumailov2023collapse}. \\
+\bottomrule
+\end{tabularx}
+\caption{Vantaggi e svantaggi di SDXL nel caso d'uso del progetto.}
+\label{tab:procontro}
+\end{table}
+
+\subsection{Il rischio dei dati sintetici}
+\textcite{shumailov2023collapse} mostrano che modelli addestrati ricorsivamente su dati prodotti dai predecessori perdono le code della distribuzione originale (\emph{model collapse}), e che mantenere una quota di dati genuini limita il degrado: con il 10\% di dati originali, nei loro esperimenti su OPT-125m, il peggioramento osservato \`e stato minore. Nel loro modello gaussiano semplificato la varianza cresce come $\sigma^2(1+n/M)$ dopo $n$ generazioni con $M$ campioni (Fig.~\ref{fig:collasso}).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.8\textwidth, height=5.8cm, xlabel={Generazione $n$}, ylabel={Varianza relativa $1+n/M$},
+  xmin=0, xmax=100, ymin=1, ymax=3.1, legend pos=north west, legend cell align=left]
+\addplot[cblue, very thick, domain=0:100, samples=2] {1+x/100};
+\addlegendentry{$M=100$}
+\addplot[corange, very thick, dashed, domain=0:100, samples=2] {1+x/50};
+\addlegendentry{$M=50$}
+\addplot[cgrey, very thick, dotted, domain=0:100, samples=2] {1+x/1000};
+\addlegendentry{$M=1000$}
+\end{axis}
+\end{tikzpicture}
+\caption{Crescita della varianza stimata nel caso gaussiano semplificato di \textcite{shumailov2023collapse}, normalizzata a $\sigma^2=1$. Andamento \emph{illustrativo} calcolato dalla formula del paper\tagD; i valori di $M$ sono scelti come esempio.}
+\label{fig:collasso}
+\end{figure}
+
+Nel progetto il caso rilevante \`e diverso: le heightmap di training provengono da un generatore procedurale (Blender), non da un modello addestrato, quindi il collasso ricorsivo non \`e il rischio immediato\tagD. Lo diventerebbe se le immagini prodotte da SDXL venissero reinserite nel dataset di training di un modello successivo.
+
+% ---------------------------------------------------
+\section{Alternative e modelli successivi}
+% ---------------------------------------------------
+\begin{itemize}
+    \item \textbf{Stable Diffusion 3} \cite{esser2024sd3}: usa \emph{rectified flow} e un'architettura transformer con pesi separati per token d'immagine e di testo; gli autori riportano prestazioni migliori dei metodi di diffusione consolidati e un andamento prevedibile con la scala.
+    \item \textbf{GAN}: approccio gi\`a previsto nel progetto. Terrain Diffusion Network \cite{hu2023tdn} motiva la diffusione con i limiti dei GAN su controllo e diversit\`a.
+    \item \textbf{Modelli dedicati al terreno}: MESA \cite{borne2025mesa} e TDN \cite{hu2023tdn}.
+\end{itemize}
+La scelta di SDXL rispetto a un modello pi\`u recente \`e una decisione di progetto: la letteratura citata qui non confronta direttamente SDXL e SD3 su heightmap.
+
+% ---------------------------------------------------
+\section{Validazione con SAM 2 e SAM 3}
+% ---------------------------------------------------
+\textbf{SAM 2} \`e un modello di segmentazione promptabile per immagini e video; gli autori affermano che \`e pi\`u accurato e 6 volte pi\`u veloce di SAM sulle immagini \cite{ravi2024sam2}. \textbf{SAM 3} introduce la \emph{Promptable Concept Segmentation}: rileva, segmenta e traccia tutte le istanze di un concetto indicato da una frase nominale (per esempio ``yellow school bus''), da esempi visivi o da entrambi; gli autori riportano un dataset con 4 milioni di etichette di concetto e un'accuratezza doppia rispetto ai sistemi esistenti nella PCS, e rilasciano il benchmark SA-Co \cite{carion2025sam3}.
+
+\textbf{Limite}: nessuno dei due paper valuta heightmap in scala di grigi o rendering di terreni. Le prestazioni di SAM~2/SAM~3 su questo dominio sono quindi un'ipotesi da misurare, non un dato acquisito\tagP.
+
+% ---------------------------------------------------
+\section{Piano sperimentale proposto}\label{sec:piano}
+% ---------------------------------------------------
+Questa sezione \`e interamente una \emph{proposta}\tagP: serve a trasformare le incognite sopra in esperimenti misurabili.
+
+\begin{enumerate}
+    \item \textbf{E0 - Test di ricostruzione del VAE.} Codificare e decodificare con il VAE di SDXL le heightmap del progetto (canale replicato su 3, come in \textcite{borne2025mesa}) e misurare l'errore di quota dopo la denormalizzazione. Verifica se la compressione latente rispetta la fedelt\`a richiesta e se la quantizzazione a 8 bit introduce \emph{terracing}.
+    \item \textbf{E1 - Baseline zero-shot.} Generare con SDXL non modificato con prompt tipo ``grayscale heightmap of a crater field'' e misurare la distanza dal dataset reale; serve da riferimento minimo.
+    \item \textbf{E2 - LoRA con didascalie dai parametri.} Costruire le didascalie dai flag del file JSON (crateri, montagna, fan, erosione attivi o meno) e addestrare un LoRA. Variare il rango $r\in\{4,8,16,32\}$ e la dimensione del dataset, registrando VRAM di picco e tempo per passo sulla GPU a disposizione.
+    \item \textbf{E3 - ControlNet con splatmap (opzionale).} Condizionare sulle maschere delle feature (la splatmap RGB della pipeline: crateri, fan, montagne) \cite{zhang2023controlnet} per controllare la posizione delle feature.
+    \item \textbf{E4 - Valutazione.} Si propongono insieme:
+    \begin{itemize}
+        \item FID \cite{heusel2017fid} come misura comparativa tra esperimenti; poich\'e usa feature di una rete addestrata su immagini naturali, va letto come indicatore relativo e non come misura assoluta di validit\`a su heightmap\tagP;
+        \item metriche di dominio: distanza tra istogrammi delle quote (Wasserstein-1), distribuzione delle pendenze, spettro di potenza radiale, tasso di presenza delle feature richieste;
+        \item prestazioni a valle: qualit\`a delle maschere prodotte da SAM~2/SAM~3 sui terreni sintetici rispetto a quelli procedurali.
+    \end{itemize}
+\end{enumerate}
+Per ogni esperimento si raccomanda di fissare e registrare seed, versione di \texttt{diffusers} e di PyTorch, configurazione JSON del generatore e checksum del dataset.
+
+% ---------------------------------------------------
+\section{Limiti di questa revisione}\label{sec:limiti}
+% ---------------------------------------------------
+\begin{itemize}
+    \item \textbf{Fonti consultate.} Sono state lette le pagine arXiv e, dove indicato, il testo dei paper: i valori numerici di SDXL (Tab.~\ref{tab:confronto}, \ref{tab:vae}, \ref{tab:fasi}, Fig.~\ref{fig:userstudy}), MESA e LoRA provengono da queste letture.
+    \item \textbf{Formule classiche non rilette.} Le equazioni di DDPM e lo schedule lineare ($\beta$ da $10^{-4}$ a $0{,}02$, $T=1000$) sono riportati dalla letteratura classica e non sono stati riverificati nel testo originale durante la stesura: da controllare nelle sezioni di metodo del paper.
+    \item \textbf{Guida \texttt{diffusers}.} \`E stata consultata una copia del file, non la versione ufficiale del repository: i parametri vanno verificati sulla versione installata.
+    \item \textbf{Dati non trovati:} VRAM richiesta da SDXL per il fine-tuning su una GPU specifica; numero totale di parametri della pipeline SDXL; licenza dei pesi; sedi di pubblicazione peer-reviewed di SDXL, SAM~2 e SAM~3.
+    \item \textbf{Dominio.} Nessuna fonte citata valuta SDXL su heightmap sintetiche procedurali: le raccomandazioni di Sez.~\ref{sec:piano} sono ipotesi.
+\end{itemize}
+
+% ---------------------------------------------------
+\printbibliography
+
+\end{document}
