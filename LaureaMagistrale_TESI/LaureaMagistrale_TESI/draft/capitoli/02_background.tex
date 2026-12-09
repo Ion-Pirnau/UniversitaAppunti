@@ -4,8 +4,8 @@ Questo capitolo ha uno scopo preciso: portare il lettore, partendo dal problema,
 
 \begin{enumerate}[leftmargin=2em]
 \item \textbf{Il problema.} Servono molti terreni sintetici, con caratteristiche note e controllabili, per allenare e testare sistemi di analisi (Sez.~\ref{sec:bg-terreni}--\ref{sec:bg-proc}). I dati reali sono limitati e non sempre etichettati; il generatore procedurale produce dati controllabili ma con una variabilità limitata dalle regole scritte a mano.
-\item \textbf{Lo scopo.} Verificare se un modello generativo, addestrato sui terreni procedurali, riesca a produrne di nuovi e variati, controllabili tramite testo, con una qualità confrontabile con quella dei dati reali usati dai geologi (le domande di ricerca del Capitolo~\ref{cap:intro}).
-\item \textbf{Le scelte.} Modello di diffusione latente (Sez.~\ref{sec:bg-diff}--\ref{sec:bg-sdxl}), adattato con LoRA (Sez.~\ref{sec:bg-lora}); le alternative e il perché della scelta sono in Sez.~\ref{sec:bg-sota}.
+\item \textbf{Lo scopo.} Verificare se un modello generativo, addestrato sui terreni procedurali, riesca a produrne di nuovi e variati, con una qualità confrontabile con quella dei dati reali usati dai geologi (le domande di ricerca del Capitolo~\ref{cap:intro}). L'obiettivo di partenza è l'addestramento \emph{non condizionato}, cioè senza descrizioni testuali, per ottenere varietà ed evitare la dipendenza dalle caption; l'addestramento condizionato resta disponibile per richiedere terreni con caratteristiche specifiche (Sez.~\ref{sec:bg-cond}).
+\item \textbf{Le scelte.} Modello di diffusione latente (Sez.~\ref{sec:bg-diff}--\ref{sec:bg-sdxl}), adattato con LoRA (Sez.~\ref{sec:bg-lora}), con addestramento condizionato e non condizionato (Sez.~\ref{sec:bg-cond}); le alternative e il perché della scelta sono in Sez.~\ref{sec:bg-sota}.
 \item \textbf{La valutazione.} Una loss di validazione a timestep fissi, l'ispezione delle immagini generate e, quando possibile, misure geometriche (Sez.~\ref{sec:bg-metriche}).
 \item \textbf{Il rischio.} Che i risultati siano interpretati oltre ciò che i dati permettono (Sez.~\ref{sec:bg-rischio}).
 \end{enumerate}
@@ -48,7 +48,8 @@ La stessa heightmap può essere memorizzata in formati diversi, con scopi divers
 
 \begin{table}[htbp]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}lX@{}}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
 \toprule
 Formato & Uso e caratteristiche \\
 \midrule
@@ -62,7 +63,14 @@ Mesh (\texttt{.off}, \texttt{.obj}) & Vertici e facce; necessaria per visualizza
 \caption{Formati in cui una heightmap può essere rappresentata.}\label{tab:formati}
 \end{table}
 
-La profondità in bit determina la finezza delle quote. Se un terreno ha un'escursione di 1000~m, 8 bit ($2^8=256$ livelli) danno gradini di circa $1000/255\approx3{,}9$~m; 16 bit ($2^{16}=65536$ livelli) danno gradini di circa $1000/65535\approx0{,}015$~m. Con 8 bit un pendio dolce diventa una scalinata, con effetti sulle pendenze e sulle misure geometriche. Per questo il dataset è a 16 bit, e le quote sono normalizzate in modo \emph{assoluto} (tra un minimo e un massimo fissi) e non per immagine: così la stessa quota corrisponde allo stesso valore in tutte le immagini e le altezze generate hanno un significato confrontabile.
+\paragraph{Profondità in bit e normalizzazione.}
+La profondità in bit determina la risoluzione con cui le quote sono rappresentate: una codifica a 8 bit dispone di $2^8=256$ livelli, una a 16 bit di $2^{16}=65\,536$, e dunque, a parità di escursione altimetrica, il passo di quantizzazione a 16 bit è 256 volte più fine. Con 8 bit i pendii dolci assumono un andamento a gradini, che altera le pendenze e le misure geometriche derivate; per questo il dataset è codificato a 16 bit.
+
+Prima di essere fornite al VAE, le heightmap sono normalizzate utilizzando un unico intervallo di valori, comune a tutto il dataset: il minimo e il massimo dei valori di pixel sono calcolati una sola volta su tutte le immagini di training (\texttt{global\_min}, \texttt{global\_max}). Ogni immagine è quindi riportata in $[0,1]$ tramite
+\begin{equation}
+\tilde h=\frac{h-h_{\min}^{\text{glob}}}{h_{\max}^{\text{glob}}-h_{\min}^{\text{glob}}},
+\end{equation}
+poi replicata su tre canali identici e portata in $[-1,1]$, intervallo atteso dal VAE di SDXL. Si evita così una normalizzazione per singola immagine, che attribuirebbe lo stesso valore estremo a rilievi di altezza molto diversa e cancellerebbe l'informazione sull'ampiezza assoluta del terreno. Con una normalizzazione comune, invece, a uno stesso valore di pixel corrisponde lo stesso valore normalizzato in tutte le immagini, e la validazione utilizza gli stessi estremi del training. Poiché tali estremi sono calcolati a partire dai dati, essi dipendono dal dataset e vanno mantenuti fissi nel confronto tra run addestrate su insiemi diversi. Inoltre, poiché le singole immagini occupano in genere solo una parte dell'intervallo, i valori estremi sono raggiunti soltanto dalle immagini che contengono il minimo o il massimo globale.
 
 %==========================================================
 \section{Generazione procedurale di terreni}\label{sec:bg-proc}
@@ -77,7 +85,7 @@ La generazione procedurale costruisce un terreno con regole matematiche invece d
 
 \paragraph{Implementazione.} Il generatore è un grafo di Geometry Nodes di Blender~4.2 pilotato da un file \texttt{JSON} di parametri, in modalità \texttt{FIXED} (valori scelti) o \texttt{RANDOM} (valori estratti).
 
-\paragraph{Vantaggi e limiti.} I terreni procedurali sono infiniti, etichettati per costruzione (si conosce ogni parametro) e controllabili. Il costo è che la variabilità è quella prevista dalle regole: ogni nuova forma richiede nuovo lavoro manuale, e nulla garantisce che l'insieme coincida con ciò che si osserva in natura. Questa è la motivazione dell'approccio generativo: un modello che apprenda la distribuzione dei terreni procedurali e la riproduca in forma controllabile da testo, con la prospettiva di estenderla a dati di natura diversa.
+\paragraph{Vantaggi e limiti.} I terreni procedurali sono infiniti, etichettati per costruzione (si conosce ogni parametro) e controllabili. Il costo è che la variabilità è quella prevista dalle regole: ogni nuova forma richiede nuovo lavoro manuale, e nulla garantisce che l'insieme coincida con ciò che si osserva in natura. Questa è la motivazione dell'approccio generativo: un modello che apprenda la distribuzione dei terreni procedurali e ne produca di nuovi e variati, senza dipendere dalle regole scritte a mano né da descrizioni testuali, con la prospettiva di estenderla a dati di natura diversa.
 
 %==========================================================
 \section{Modelli di diffusione}\label{sec:bg-diff}
@@ -93,7 +101,7 @@ dove $\bar\alpha_t$ decresce da $\approx1$ a $\approx0$ secondo uno schedule fis
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{forward_noise.png}
-\caption{Una heightmap del dataset a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora in realtà nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi nulla.}\label{fig:noise}
+\caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora in realtà nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi nulla.}\label{fig:noise}
 \end{figure}
 
 \subsection{Addestramento}
@@ -111,8 +119,13 @@ Per generare si parte da rumore puro e si applica $\varepsilon_\theta$ per passi
 \end{equation}
 con $s$ la scala di guidance ($s=6$ con caption; $s=1$ con prompt vuoto, dove non c'è condizione da amplificare). Valori alti rendono l'immagine più aderente al testo a scapito della varietà.
 
+\subsection{Addestramento condizionato e non condizionato}\label{sec:bg-cond}
+Nell'Eq.~\ref{eq:loss} la condizione $c$ può essere una descrizione testuale (\emph{caption}) associata a ogni immagine, oppure un testo vuoto. Nel primo caso il modello impara la distribuzione dei terreni \emph{dato} il testo e può poi essere guidato da un prompt; nel secondo impara la distribuzione dei terreni nel suo complesso, e le immagini si generano dal solo rumore, con prompt vuoto e senza guidance ($s=1$). Il modello di partenza (SDXL) ha comunque il meccanismo di cross-attention: nel caso non condizionato esso riceve semplicemente l'embedding del testo vuoto, e non ci sono informazioni testuali da sfruttare.
+
+Le due modalità hanno ruoli diversi in questo lavoro. L'obiettivo iniziale è l'addestramento non condizionato: evita la dipendenza dalle caption, che sono derivate dai parametri del generatore e riflettono il suo vocabolario, e punta alla varietà. Le caption sono state introdotte nelle prime fasi, quando il dataset aveva meno di mille immagini e si temeva che il modello non riuscisse ad apprenderle senza un'ulteriore informazione; servono inoltre a controllare la generazione, per esempio per richiedere particolari tipi di terreno indicando le caratteristiche nel prompt. Con l'aumento del dataset, tra 3000 e 5000 immagini, si è tornati all'obiettivo di partenza. Il codice supporta entrambe le modalità, e questo permette di confrontarle (Cap.~\ref{cap:abl}).
+
 \subsection{Noise offset}
-Lo schedule di Stable Diffusion non porta il segnale esattamente a zero a $t=T$ ($\bar\alpha_T\approx0{,}005$)~\cite{lin2023flawed}: resta una traccia della componente a bassa frequenza (la luminosità media), e il modello fatica a generare immagini molto scure o molto chiare. Per le heightmap questo conta, perché la quota media dell'immagine è un'informazione geometrica. Il \emph{noise offset} aggiunge al rumore una componente costante per canale, $\varepsilon'=\varepsilon+o\,\xi$ con $\xi\sim\mathcal N(0,1)$ per canale e $o=0{,}05$, per insegnare al modello le variazioni di media (SDXL lo adotta nel raffinamento~\cite{podell2023sdxl}). Poiché modifica il bersaglio della loss, la validazione deve usare lo stesso offset del training. \TODO{Citare la fonte originale del noise offset (post tecnico) dopo averla verificata.}
+Lo schedule di Stable Diffusion non porta il segnale esattamente a zero a $t=T$ ($\bar\alpha_T\approx0{,}005$)~\cite{lin2023flawed}: resta una traccia della componente a bassa frequenza (la luminosità media), e il modello fatica a generare immagini molto scure o molto chiare. Per le heightmap questo conta, perché la quota media dell'immagine è un'informazione geometrica. Il \emph{noise offset} aggiunge al rumore una componente costante per canale, $\varepsilon'=\varepsilon+o\,\xi$ con $\xi\sim\mathcal N(0,1)$ per canale e $o=0{,}05$, per insegnare al modello le variazioni di media. La tecnica è stata proposta in un rapporto tecnico online~\cite{guttenberg2023offset} e adottata da SDXL nel raffinamento~\cite{podell2023sdxl}. Poiché modifica il bersaglio della loss, la validazione deve usare lo stesso offset del training.
 
 %==========================================================
 \section{Diffusione latente e Stable Diffusion XL}\label{sec:bg-sdxl}
@@ -121,14 +134,14 @@ Lo schedule di Stable Diffusion non porta il segnale esattamente a zero a $t=T$ 
 Lavorare direttamente sui pixel di immagini $1024\times1024$ è costoso. I \emph{Latent Diffusion Models}~\cite{rombach2022ldm} comprimono l'immagine con un autoencoder variazionale (VAE~\cite{kingma2013vae}) e applicano la diffusione sul latente. Per SDXL il VAE riduce ogni lato di 8 volte e produce 4 canali: $1024\times1024\times3\to128\times128\times4$, circa 48 volte meno valori. Nel nostro progetto i latenti del dataset sono calcolati una volta sola, in precisione piena, e riusati: ciò velocizza molto l'addestramento.
 
 \subsection{Architettura}
-La rete di denoising è una UNet~\cite{ronneberger2015unet} da circa 2{,}6 miliardi di parametri (circa tre volte la UNet delle versioni 1.x), con strati di \emph{cross-attention} che leggono il testo~\cite{podell2023sdxl}. Il testo è codificato da due encoder, CLIP ViT-L e OpenCLIP ViT-bigG~\cite{radford2021clip}, i cui output sono concatenati in un contesto a 2048 canali. Ogni prompt ha un limite di 77 token, che vincola la lunghezza delle caption (Cap.~\ref{cap:metodo}). Inoltre SDXL è condizionato su dimensioni originale e di ritaglio e su quella finale (\emph{micro-conditioning}); nel nostro caso sono fissati a $(1024,1024)$, ritaglio $(0,0)$.
+La rete di denoising è una UNet~\cite{ronneberger2015unet} da circa 2{,}6 miliardi di parametri (circa tre volte la UNet delle versioni 1.x), con strati di \emph{cross-attention} che leggono il testo~\cite{podell2023sdxl}. Il testo è codificato da due encoder, CLIP ViT-L e OpenCLIP ViT-bigG~\cite{radford2021clip}, i cui output sono concatenati in un contesto a 2048 canali. Ogni prompt ha un limite di 77 token, che nel caso condizionato vincola la lunghezza delle caption (Cap.~\ref{cap:metodo}). Inoltre SDXL è condizionato su dimensioni originale e di ritaglio e su quella finale (\emph{micro-conditioning}); nel nostro caso sono fissati a $(1024,1024)$, ritaglio $(0,0)$.
 
 \subsection{Perché SDXL, e quali sono i limiti per i terreni}
 SDXL è un modello generico, addestrato su fotografie e illustrazioni, non su heightmap. Questo comporta tre cose da tenere presenti:
 \begin{itemize}
 \item \textbf{Scarto di dominio.} Il modello conosce un'enorme varietà di strutture visive e sa seguire il testo, ma le heightmap hanno statistiche diverse (un solo canale, assenza di texture, valori che rappresentano quote). Il fine-tuning serve a colmare questo scarto.
-\item \textbf{Perdita di dettaglio nel VAE.} La compressione $\times8$ cancella i dettagli più fini; il VAE di SDXL riporta una rFID di $4{,}4$~\cite{podell2023sdxl}, quindi la ricostruzione non è perfetta nemmeno prima della diffusione. \TODO{Misurare l'errore di ricostruzione VAE sulle heightmap del dataset (quote), non solo la qualità visiva.}
-\item \textbf{Nessuna garanzia geometrica.} Il modello apprende statistiche di immagini: non è vincolato a produrre superfici fisicamente coerenti. \TODO{Chiarire come la heightmap a 16 bit diventa l'input a 3 canali del VAE e come viene ricostruita (nella decodifica i 3 canali sono mediati).}
+\item \textbf{Perdita di dettaglio nel VAE.} La compressione di un fattore 8 per lato elimina i dettagli più fini. Il VAE di SDXL riporta una rFID di $4{,}4$~\cite{podell2023sdxl}, misurata su immagini naturali: il valore indica che la ricostruzione non è perfetta nemmeno prima della diffusione, ma non può essere trasferito alle heightmap, che hanno statistiche diverse. L'entità della perdita sulle quote del dataset non è stata quantificata in questo lavoro e costituisce un limite: gli errori misurati sulle immagini generate comprendono anche quello introdotto dalla codifica e decodifica.
+\item \textbf{Nessuna garanzia geometrica.} Il modello apprende le statistiche delle immagini su cui è addestrato e non è vincolato a produrre superfici fisicamente coerenti: la correttezza geometrica dei risultati non è assicurata dall'architettura, ma può essere verificata solo a posteriori (Sez.~\ref{sec:bg-metriche}). Inoltre, il VAE di SDXL opera su immagini a tre canali. In ingresso, la heightmap normalizzata (Sez.~\ref{sec:bg-terreni}) è replicata su tre canali identici; in uscita, l'immagine decodificata, con valori in $[-1,1]$, è riportata in $[0,1]$ e i tre canali, che non sono più necessariamente uguali, sono mediati in un unico canale, poi scalato a $[0,65535]$ e salvato come PNG a 16 bit. Il valore così ottenuto è espresso nella scala normalizzata del training: per confrontarlo con le quote del dataset occorre invertire la normalizzazione globale.
 \end{itemize}
 
 %==========================================================
@@ -149,38 +162,19 @@ Per un esempio con $d=k=1280$ e $r=16$: $W_0$ ha $1\,638\,400$ parametri, la cor
 \end{itemize}
 
 %==========================================================
-\section{Stato dell'arte e motivazione della scelta}\label{sec:bg-sota}
-
-\subsection{Lavori sui terreni}
-\paragraph{MESA}~\cite{borne2025mesa} addestra un modello di diffusione latente su dati globali di elevazione (Copernicus), con condizionamento testuale. Mostra che un modello di diffusione può produrre terreni realistici da una descrizione a parole; i dati sono però reali, e la geometria dipende da quanto bene il testo li descrive. \textbf{Terrain Diffusion Network}~\cite{hu2023tdn} genera terreni a partire da schizzi geologici e informazioni climatiche, ottenendo controllo spaziale (dove va una montagna, un fiume) più che testuale. \TODO{Verificare nei paper i dettagli di dati, risoluzione e metriche prima di citare numeri.}
+\section{Alternative considerate e motivazione della scelta}\label{sec:bg-sota}
 
 \subsection{Le GAN e il tentativo svolto}
-Le \emph{Generative Adversarial Networks}~\cite{goodfellow2014gan} fanno competere un generatore e un discriminatore. Sono veloci in inferenza e storicamente dominanti per i terreni (pix2pix~\cite{isola2016pix2pix}, StyleGAN~\cite{karras2018stylegan}), ma l'addestramento è delicato (instabilità, mode collapse) e il condizionamento testuale non è nativo. Nella Fase~2 è stato svolto un tentativo con una GAN a $256\times256$: l'addestramento era rapido, ma il modello \emph{non ha appreso} una distribuzione utile. \TODO{Inserire i dettagli del test (architettura, loss, numero di epoche, esito) e un'immagine d'esempio.} Il tentativo non esclude che architetture più mature (StyleGAN, discriminatori PatchGAN) funzionino meglio; non è stato approfondito.
+Le \emph{Generative Adversarial Networks}~\cite{goodfellow2014gan} fanno competere un generatore e un discriminatore. Sono veloci in inferenza, ma l'addestramento è delicato (instabilità, collasso su pochi modi) e il condizionamento testuale non è nativo. Nella Fase~2 è stato svolto un tentativo con una GAN a $256\times256$: l'addestramento era rapido, ma il modello \emph{non ha appreso} una distribuzione utile. \TODO{Inserire i dettagli del test (architettura, loss, numero di epoche, esito) e un'immagine d'esempio.} Il tentativo non esclude che architetture più mature (StyleGAN~\cite{karras2018stylegan}, discriminatori PatchGAN~\cite{isola2016pix2pix}) funzionino meglio: non sono state approfondite.
 
 \subsection{Perché una diffusione latente (SDXL) con LoRA}
-La scelta è stata fatta con il relatore, e le motivazioni, in ordine di peso, sono:
+La scelta di partire da SDXL e adattarlo con LoRA si fonda su tre aspetti.
 \begin{enumerate}
-\item \textbf{Controllo testuale nativo}: SDXL parte da un modello già in grado di seguire un prompt; il lavoro consiste nell'adattarlo, non nell'inventare il condizionamento.
-\item \textbf{Qualità di partenza e stabilità di addestramento}: la loss ha un bersaglio semplice (Eq.~\ref{eq:loss}) ed è stabile; a differenza delle GAN, la qualità si misura con una loss di validazione ben definita (Sez.~\ref{sec:bg-metriche}).
-\item \textbf{Fattibilità}: con LoRA si addestra circa il $2{,}5\%$ dei parametri sulle attenzioni, con un dataset di migliaia di immagini e le risorse a disposizione; addestrare un modello da zero richiederebbe ordini di grandezza più dati e calcolo.
-\item \textbf{Continuità con i lavori recenti} sui terreni~\cite{borne2025mesa}.
+\item \textbf{Un punto di partenza già ricco.} SDXL ha appreso da un'enorme quantità di immagini una conoscenza generale di strutture e texture (Sez.~\ref{sec:bg-sdxl}): il lavoro consiste nell'adattarla al dominio delle heightmap, non nell'apprendere tutto da zero. Lo stesso modello supporta inoltre sia l'addestramento non condizionato sia quello condizionato dal testo (Sez.~\ref{sec:bg-cond}).
+\item \textbf{Un obiettivo di addestramento semplice e misurabile.} La loss (Eq.~\ref{eq:loss}) ha un bersaglio ben definito e consente la validazione a timestep fissi (Sez.~\ref{sec:bg-metriche}); per le GAN la qualità non si riduce a un singolo valore confrontabile.
+\item \textbf{Fattibilità.} Con LoRA si addestra una piccola frazione dei parametri (nell'esempio della Sez.~\ref{sec:bg-lora}, circa il $2{,}5\%$ di una matrice di attenzione), adatta a un dataset di alcune migliaia di immagini e alle risorse di calcolo disponibili; addestrare un modello di diffusione da zero richiederebbe molti più dati e calcolo.
 \end{enumerate}
-Ci sono controindicazioni: SDXL è molto più pesante di una GAN in inferenza, e non è stata testata alcuna alternativa più recente (per esempio Stable Diffusion~3~\cite{esser2024sd3}). Il confronto con altre architetture è quindi lasciato come lavoro futuro, e la tesi non afferma che SDXL sia la scelta ottimale: afferma che è una scelta ragionevole e sufficiente per rispondere alle domande di ricerca.
-
-\begin{table}[htbp]
-\centering\small
-\begin{tabularx}{\textwidth}{@{}lXXX@{}}
-\toprule
- & GAN (tentativo) & MESA/TDN & Questa tesi \\
-\midrule
-Dati & procedurali & reali & procedurali \\
-Modello & GAN da zero & diffusione latente / condizionata & SDXL + LoRA \\
-Controllo & nessuno & testo (MESA), schizzi (TDN) & testo (caption) \\
-Esito & non ha appreso & terreni realistici (come riportato dagli autori) & Cap.~\ref{cap:ris} \\
-\bottomrule
-\end{tabularx}
-\caption{Confronto tra gli approcci considerati.}\label{tab:sota}
-\end{table}
+Ci sono controindicazioni: SDXL è molto più pesante di una GAN in inferenza e non è stata testata alcuna architettura più recente (per esempio Stable Diffusion~3~\cite{esser2024sd3}). La tesi non afferma che SDXL sia la scelta ottimale, ma che è sufficiente per rispondere alle domande di ricerca; il confronto con altre architetture è lasciato a sviluppi futuri.
 
 %==========================================================
 \section{Segmentazione e riconoscimento}\label{sec:bg-seg}
@@ -193,12 +187,13 @@ Valutare un generatore di terreni non è un compito unico: ci sono tre livelli d
 
 \begin{table}[htbp]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
 \toprule
 Domanda & Strumento & Limite \\
 \midrule
 Il modello ha imparato dai dati? & Loss di validazione a timestep fissi & Non dice se le immagini sono buone o rispettano il testo \\
-Le immagini sembrano terreni e seguono il prompt? & Ispezione visiva con seed fissi e prompt contrastanti & Soggettiva; serve un campione ampio \\
+Le immagini sembrano terreni e sono varie? (con caption: seguono il prompt?) & Ispezione visiva su molti seed; con caption, prompt contrastanti a parità di seed & Soggettiva; serve un campione ampio \\
 Le immagini hanno geometria corretta? & Metriche di dominio: istogramma delle quote, pendenze, spettro radiale, strutture rilevate & Da sviluppare; la scelta delle soglie è convenzionale \\
 \bottomrule
 \end{tabularx}
@@ -213,7 +208,7 @@ La loss di training (Eq.~\ref{eq:loss}) è calcolata su $t$ ed $\varepsilon$ cas
 è un confronto diretto con SDXL non adattato. Si calcola sia sulla media dei sei timestep sia timestep per timestep, perché la loss ha scale molto diverse e la media è dominata dai $t$ piccoli. Differenze inferiori a circa $1$ punto percentuale non sono interpretabili: ogni configurazione è addestrata una sola volta, senza seed fissato.
 
 \subsection{Cosa la loss non garantisce}
-Una loss di validazione più bassa dice che il modello predice meglio il rumore sui terreni del dataset; non dice che generi bene dal solo rumore, né che i prompt controllino il risultato. Per questo la run senza caption mostra una loss quasi uguale a quella con caption: il beneficio delle caption va verificato sulle immagini, generando con lo stesso seed prompt opposti e misurando le quote (Cap.~\ref{cap:ris}). \TODO{Eseguire il test di controllo del prompt sulla run con caption.}
+Una loss di validazione più bassa dice che il modello predice meglio il rumore sui terreni del dataset; non dice che generi bene dal solo rumore, né che le immagini siano varie. Nel caso non condizionato la qualità e la varietà vanno quindi valutate su immagini generate con molti seed, controllando in particolare che i pattern non si ripetano. Nel caso condizionato, la loss non dice nemmeno che i prompt controllino il risultato: la run senza caption mostra una loss quasi uguale a quella con caption, quindi l'effetto delle caption non si legge dalla loss e va verificato sulle immagini, generando con lo stesso seed prompt opposti e misurando le quote (Cap.~\ref{cap:ris}). \TODO{Eseguire il test di controllo del prompt sulla run con caption.}
 
 \subsection{Metriche di qualità delle immagini}
 La Fréchet Inception Distance~\cite{heusel2017fid} confronta le statistiche di feature estratte da una rete addestrata su fotografie. Per le heightmap ha un limite concettuale: quelle feature non sono pensate per i terreni e non misurano le quote. Va quindi affiancata da metriche di dominio (istogramma delle quote, distribuzione delle pendenze, spettro radiale di potenza, conteggio e dimensioni delle strutture rilevate) calcolate su immagini generate e su immagini del dataset. \TODO{Definire la procedura e le soglie per le metriche di dominio.}
@@ -225,16 +220,18 @@ Addestrare e valutare su dati sintetici è comodo, ma introduce rischi che il le
 
 \begin{table}[htbp]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}p{3.4cm}XX@{}}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
 \toprule
 Rischio & Perché & Come lo trattiamo \\
 \midrule
 Collasso del modello & Un modello addestrato su dati che lui stesso ha generato perde le code della distribuzione~\cite{shumailov2023curse} & I dati di training sono solo procedurali; le immagini generate non rientrano nel training. Se lo facessero (Fasi 4--5) va rivalutato \\
 Scarto sintetico $\to$ reale & I terreni procedurali hanno regolarità che i terreni reali non hanno & Confronto esplicito con dati reali (RQ3, Cap.~\ref{cap:ris}); nessuna conclusione sul reale senza questo test \\
 Assenza di garanzie geometriche & Il modello impara statistiche di immagini, non fisica & Metriche di dominio (Sez.~\ref{sec:bg-metriche}) \\
-Perdita di dettaglio nel VAE & Compressione $\times8$ & Misura dell'errore di ricostruzione \\
+Perdita di dettaglio nel VAE & Compressione $\times8$ & Limite dichiarato: errore di ricostruzione sulle quote non quantificato \\
 Contaminazione train/validazione & Immagini simili tra i due insiemi gonfiano la validazione & Validazione su immagini non usate; \TODO{verificare che il generatore non produca quasi-duplicati tra gli insiemi} \\
-Bias delle caption & Le caption derivano dai parametri: il modello impara il vocabolario del generatore, non il linguaggio naturale & Verifica del controllo del prompt; caption con livelli a parole invece di numeri \\
+Dipendenza dalle caption (solo training condizionato) & Le caption derivano dai parametri: il modello impara il vocabolario del generatore, non il linguaggio naturale & L'obiettivo principale è l'addestramento non condizionato; per il condizionato, verifica del controllo del prompt e caption con livelli a parole invece di numeri \\
+Ripetizione dei pattern (training non condizionato) & Il modello può riprodurre forme del dataset di training invece di combinarle & Generazione con molti seed; \TODO{confronto delle immagini generate con le più simili del training} \\
 Valutazione con una sola run & Nessuna stima della variabilità tra addestramenti & Differenze $<1$ pp non interpretate; \TODO{ripetere le run con seed diversi se le risorse lo permettono} \\
 \bottomrule
 \end{tabularx}

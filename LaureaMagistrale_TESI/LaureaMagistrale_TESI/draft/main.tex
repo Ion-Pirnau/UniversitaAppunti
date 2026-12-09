@@ -1,8 +1,9 @@
-\documentclass[12pt,a4paper,twoside,openright]{report}
+\documentclass[12pt,a4paper,twoside,openany]{report}
 \input{preambolo}
 \usepackage{fancyhdr}
 \pagestyle{fancy}\fancyhf{}\fancyhead[LE,RO]{\thepage}\fancyhead[RE]{\leftmark}\fancyhead[LO]{\rightmark}
 \renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14.5pt}
 
 \begin{document}
 \begin{titlepage}
@@ -27,7 +28,7 @@ Anno accademico \TODO{2026/2027}
 \listoffigures
 \listoftables
 
-\cleardoublepage\pagenumbering{arabic}
+\clearpage\pagenumbering{arabic}
 \input{capitoli/01_introduzione}
 \input{capitoli/02_background}
 \input{capitoli/03_metodo}
