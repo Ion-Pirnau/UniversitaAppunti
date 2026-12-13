@@ -6,7 +6,7 @@ Questo capitolo ha uno scopo preciso: portare il lettore, partendo dal problema,
 \item \textbf{Il problema.} Servono molti terreni sintetici, con caratteristiche note e controllabili, per allenare e testare sistemi di analisi (Sez.~\ref{sec:bg-terreni}--\ref{sec:bg-proc}). I dati reali sono limitati e non sempre etichettati; il generatore procedurale produce dati controllabili ma con una variabilità limitata dalle regole scritte a mano.
 \item \textbf{Lo scopo.} Verificare se un modello generativo, addestrato sui terreni procedurali, riesca a produrne di nuovi e variati, con una qualità confrontabile con quella dei dati reali usati dai geologi (le domande di ricerca del Capitolo~\ref{cap:intro}). L'obiettivo di partenza è l'addestramento \emph{non condizionato}, cioè senza descrizioni testuali, per ottenere varietà ed evitare la dipendenza dalle caption; l'addestramento condizionato resta disponibile per richiedere terreni con caratteristiche specifiche (Sez.~\ref{sec:bg-cond}).
 \item \textbf{Le scelte.} Modello di diffusione latente (Sez.~\ref{sec:bg-diff}--\ref{sec:bg-sdxl}), adattato con LoRA (Sez.~\ref{sec:bg-lora}), con addestramento condizionato e non condizionato (Sez.~\ref{sec:bg-cond}); le alternative e il perché della scelta sono in Sez.~\ref{sec:bg-sota}.
-\item \textbf{La valutazione.} Una loss di validazione a timestep fissi, l'ispezione delle immagini generate e, quando possibile, misure geometriche (Sez.~\ref{sec:bg-metriche}).
+\item \textbf{La valutazione.} Una loss di validazione a timestep fissi, il confronto visivo delle immagini generate dai diversi modelli, a parità di seed e di prompt (Sez.~\ref{sec:bg-metriche}).
 \item \textbf{Il rischio.} Che i risultati siano interpretati oltre ciò che i dati permettono (Sez.~\ref{sec:bg-rischio}).
 \end{enumerate}
 
@@ -101,7 +101,7 @@ dove $\bar\alpha_t$ decresce da $\approx1$ a $\approx0$ secondo uno schedule fis
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{forward_noise.png}
-\caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi solo il rumore.}\label{fig:noise}
+\caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi solo rumore.}\label{fig:noise}
 \end{figure}
 
 \subsection{Addestramento}
@@ -194,7 +194,7 @@ Domanda & Strumento & Limite \\
 \midrule
 Il modello ha imparato dai dati? & Loss di validazione a timestep fissi & Non dice se le immagini sono buone o rispettano il testo \\
 Le immagini sembrano terreni e sono varie? (con caption: seguono il prompt?) & Ispezione visiva su molti seed; con caption, prompt contrastanti a parità di seed & Soggettiva; serve un campione ampio \\
-Le immagini hanno geometria corretta? & Metriche di dominio: istogramma delle quote, pendenze, spettro radiale, strutture rilevate & Da sviluppare; la scelta delle soglie è convenzionale \\
+Le immagini hanno geometria corretta? & Confronto visivo con le immagini del dataset & Qualitativo: non misura la correttezza delle quote \\
 \bottomrule
 \end{tabularx}
 \caption{I tre livelli di valutazione.}\label{tab:val-livelli}
@@ -210,8 +210,10 @@ La loss di training (Eq.~\ref{eq:loss}) è calcolata su $t$ ed $\varepsilon$ cas
 \subsection{Cosa la loss non garantisce}
 Una loss di validazione più bassa dice che il modello predice meglio il rumore sui terreni del dataset; non dice che generi bene dal solo rumore, né che le immagini siano varie. Nel caso non condizionato la qualità e la varietà vanno quindi valutate su immagini generate con molti seed, controllando in particolare che i pattern non si ripetano. Nel caso condizionato, la loss non dice nemmeno che i prompt controllino il risultato: la run senza caption mostra una loss quasi uguale a quella con caption, quindi l'effetto delle caption non si legge dalla loss e va verificato sulle immagini, generando con lo stesso seed prompt opposti e misurando le quote (Cap.~\ref{cap:ris}). \TODO{Eseguire il test di controllo del prompt sulla run con caption.}
 
-\subsection{Metriche di qualità delle immagini}
-La Fréchet Inception Distance~\cite{heusel2017fid} confronta le statistiche di feature estratte da una rete addestrata su fotografie. Per le heightmap ha un limite concettuale: quelle feature non sono pensate per i terreni e non misurano le quote. Va quindi affiancata da metriche di dominio (istogramma delle quote, distribuzione delle pendenze, spettro radiale di potenza, conteggio e dimensioni delle strutture rilevate) calcolate su immagini generate e su immagini del dataset. \TODO{Definire la procedura e le soglie per le metriche di dominio.}
+\subsection{Valutazione visiva delle immagini generate}
+La valutazione principale delle immagini generate è il confronto visivo. Per ogni modello (SDXL base e i modelli addestrati) si generano immagini a parità di seed e, nel caso condizionato, di prompt, e le si dispone in una griglia: poiché il rumore di partenza è lo stesso, le differenze tra le colonne dipendono soltanto dal modello e dalla configurazione di addestramento. La griglia permette di valutare se le immagini somigliano a terreni, se sono varie, se i pattern si ripetono e come queste proprietà cambiano da una configurazione all'altra. Nel caso non condizionato il prompt è vuoto e si usano molti seed; nel caso condizionato si aggiungono prompt contrastanti, per verificare che il testo orienti il risultato.
+
+Si tratta di una valutazione qualitativa, con i limiti che ne derivano: dipende dal giudizio di chi guarda e dal campione di immagini mostrato, e non quantifica la correttezza delle quote. Metriche quantitative sulle quote (per esempio la distribuzione dei valori di altezza, confrontata con quella del dataset) sono possibili ma non fanno parte della valutazione principale. Non si usa la Fréchet Inception Distance~\cite{heusel2017fid}, che confronta le statistiche di feature estratte da una rete addestrata su fotografie: tali feature non sono pensate per i terreni e non misurano le quote.
 
 %==========================================================
 \section{Rischio dei dati sintetici}\label{sec:bg-rischio}
@@ -227,7 +229,7 @@ Rischio & Perché & Come lo trattiamo \\
 \midrule
 Collasso del modello & Un modello addestrato su dati che lui stesso ha generato perde le code della distribuzione~\cite{shumailov2023curse} & I dati di training sono solo procedurali; le immagini generate non rientrano nel training. Se lo facessero (Fasi 4--5) va rivalutato \\
 Scarto sintetico $\to$ reale & I terreni procedurali hanno regolarità che i terreni reali non hanno & Confronto esplicito con dati reali (RQ3, Cap.~\ref{cap:ris}); nessuna conclusione sul reale senza questo test \\
-Assenza di garanzie geometriche & Il modello impara statistiche di immagini, non fisica & Metriche di dominio (Sez.~\ref{sec:bg-metriche}) \\
+Assenza di garanzie geometriche & Il modello impara statistiche di immagini, non fisica & Confronto visivo con il dataset (Sez.~\ref{sec:bg-metriche}); correttezza delle quote non quantificata \\
 Perdita di dettaglio nel VAE & Compressione $\times8$ & Limite dichiarato: errore di ricostruzione sulle quote non quantificato \\
 Contaminazione train/validazione & Immagini simili tra i due insiemi gonfiano la validazione & Validazione su immagini non usate; \TODO{verificare che il generatore non produca quasi-duplicati tra gli insiemi} \\
 Dipendenza dalle caption (solo training condizionato) & Le caption derivano dai parametri: il modello impara il vocabolario del generatore, non il linguaggio naturale & L'obiettivo principale è l'addestramento non condizionato; per il condizionato, verifica del controllo del prompt e caption con livelli a parole invece di numeri \\
