@@ -45,5 +45,27 @@ Con prompt vuoto e otto seed, SDXL base genera immagini casuali (stanze, edifici
 \section{Loss di training e timestep}
 La loss media di training è risultata troppo rumorosa per mostrare la convergenza (la variazione tra epoche consecutive è circa il 2\% della media). Per questo si sono introdotte la loss per fasce di timestep e la validazione. Le curve di training e di validazione per fascia scendono insieme e la validazione non risale: non ci sono segni di overfitting. Solo nella fascia dei timestep alti la loss di training cala più di quella di validazione, ma quella fascia è molto rumorosa e la differenza non è interpretabile come un divario reale.
 
-\section{Alternativa scartata: GAN}
-Descritta nella Fase~2: addestramento veloce ma nessun apprendimento. \TODO{Eventuali risultati quantitativi.}
+\section{Alternativa scartata: GAN}\label{sec:abl-gan}
+Nella Fase~2 è stato svolto un tentativo con una GAN convoluzionale, in stile DCGAN, che genera heightmap a $256\times256$, a un solo canale, a partire da un vettore di rumore di dimensione 128. Il generatore proietta il vettore in un tensore $512\times4\times4$ e lo porta a $256\times256$ con sei blocchi di upsampling, con canali che passano da 512 a 16; l'ultimo strato è una convoluzione a un canale con tangente iperbolica, che produce valori in $[-1,1]$, poi riportati a 16 bit con gli estremi di normalizzazione del dataset. Il discriminatore è composto da sei convoluzioni con passo 2 (da 1 a 512 canali), con LeakyReLU e normalizzazione di batch, e da un livello lineare con sigmoide che stima se l'immagine è reale.
+
+L'addestramento usa l'entropia incrociata binaria con ottimizzatore Adam ($\beta_1=0{,}5$, $\beta_2=0{,}999$), batch di 32 immagini e learning rate $10^{-4}$ per il generatore e $5\cdot10^{-5}$ per il discriminatore, più lento per non farlo prevalere sul generatore; le etichette delle immagini reali sono smussate a $0{,}95$ (\emph{one-sided label smoothing}). Il dataset era di 1500 immagini. L'addestramento, rapido (circa 28 secondi per epoca), è stato svolto per 50 epoche, con immagini di controllo ogni 5 epoche generate dagli stessi 16 vettori di rumore (Fig.~\ref{fig:gan}). Le perdite, osservate sull'ultimo batch di ogni epoca (Fig.~\ref{fig:ganloss}), indicano un discriminatore che prevale. Con le etichette reali smussate a $0{,}95$, il valore minimo teorico della perdita del discriminatore è $\tfrac12\big[-0{,}95\ln0{,}95-0{,}05\ln0{,}05\big]\approx0{,}10$, e nelle 50 epoche il valore osservato resta tra $0{,}10$ e $0{,}22$, quindi molto vicino al minimo: il discriminatore distingue quasi sempre le immagini reali da quelle generate. Parallelamente la perdita del generatore passa da circa 3 nelle prime epoche a valori tra 5 e 8 nelle ultime, con forti oscillazioni.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{gan_loss.png}
+\caption{Perdite della GAN, sull'ultimo batch di ciascuna delle 50 epoche. La linea tratteggiata è il minimo teorico della perdita del discriminatore con etichette reali smussate a $0{,}95$.}\label{fig:ganloss}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{gan_progress.png}
+\caption{Immagini di controllo della GAN, generate dagli stessi vettori di rumore alle epoche 1, 10, 30 e 50 (otto dei sedici campioni salvati).}\label{fig:gan}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{gan_confronto.png}
+\caption{Due heightmap del dataset (ridotte a $256\times256$) e quattro immagini generate dalla GAN all'epoca 50, mostrate con la stessa normalizzazione. Le immagini del dataset hanno strutture nette (creste, crateri) e nessun bordo scuro; quelle generate sono lisce, senza strutture riconoscibili e con un contorno scuro arrotondato.}\label{fig:ganconf}
+\end{figure}
+
+Le immagini mostrano un'evoluzione nelle prime epoche: dalla texture nuvolosa e a basso contrasto dell'epoca~1 si passa, alle epoche 10--30, a forme lisce e continue, con contorni netti e variazioni di luminosità morbide. Dalla 30 alla 50 il carattere delle immagini resta simile: forme sinuose e regioni chiare e scure, con un bordo scuro che in molti campioni assume un contorno arrotondato (assente nelle heightmap del dataset, e quindi artefatto del generatore), ma senza dettagli fini e senza strutture riconoscibili come rilievi, crateri o ventagli alluvionali. Il modello non ha quindi appreso una distribuzione utile per questo lavoro, nelle condizioni e per il numero di epoche provati. Il tentativo è stato svolto nelle prime fasi del lavoro, con un dataset di dimensioni diverse da quello usato per SDXL e a risoluzione inferiore; non costituisce quindi un confronto controllato tra i due approcci, e non esclude che architetture più mature (StyleGAN~\cite{karras2018stylegan}, discriminatori PatchGAN~\cite{isola2016pix2pix}) o un addestramento più lungo funzionino meglio. L'addestramento è stato fermato a 50 epoche perché le immagini di controllo non mostravano più un miglioramento.

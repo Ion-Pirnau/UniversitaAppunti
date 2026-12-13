@@ -101,7 +101,7 @@ dove $\bar\alpha_t$ decresce da $\approx1$ a $\approx0$ secondo uno schedule fis
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{forward_noise.png}
-\caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora in realtà nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi nulla.}\label{fig:noise}
+\caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi solo il rumore.}\label{fig:noise}
 \end{figure}
 
 \subsection{Addestramento}
@@ -165,7 +165,7 @@ Per un esempio con $d=k=1280$ e $r=16$: $W_0$ ha $1\,638\,400$ parametri, la cor
 \section{Alternative considerate e motivazione della scelta}\label{sec:bg-sota}
 
 \subsection{Le GAN e il tentativo svolto}
-Le \emph{Generative Adversarial Networks}~\cite{goodfellow2014gan} fanno competere un generatore e un discriminatore. Sono veloci in inferenza, ma l'addestramento è delicato (instabilità, collasso su pochi modi) e il condizionamento testuale non è nativo. Nella Fase~2 è stato svolto un tentativo con una GAN a $256\times256$: l'addestramento era rapido, ma il modello \emph{non ha appreso} una distribuzione utile. \TODO{Inserire i dettagli del test (architettura, loss, numero di epoche, esito) e un'immagine d'esempio.} Il tentativo non esclude che architetture più mature (StyleGAN~\cite{karras2018stylegan}, discriminatori PatchGAN~\cite{isola2016pix2pix}) funzionino meglio: non sono state approfondite.
+Le \emph{Generative Adversarial Networks}~\cite{goodfellow2014gan} fanno competere un generatore e un discriminatore. Sono veloci in inferenza, ma l'addestramento è delicato (instabilità, collasso su pochi modi) e il condizionamento testuale non è nativo. Nella Fase~2 è stato svolto un tentativo con una GAN convoluzionale a $256\times256$, addestrata su 1500 heightmap per 50 epoche: il modello ha imparato forme lisce ma non strutture riconoscibili come rilievi o crateri, e l'addestramento è stato fermato perché non mostrava miglioramenti. Il tentativo, descritto nel Cap.~\ref{cap:abl} (Sez.~\ref{sec:abl-gan}), non costituisce un confronto controllato con SDXL (dataset e risoluzione diversi) e non esclude che architetture più mature (StyleGAN~\cite{karras2018stylegan}, discriminatori PatchGAN~\cite{isola2016pix2pix}) funzionino meglio.
 
 \subsection{Perché una diffusione latente (SDXL) con LoRA}
 La scelta di partire da SDXL e adattarlo con LoRA si fonda su tre aspetti.
