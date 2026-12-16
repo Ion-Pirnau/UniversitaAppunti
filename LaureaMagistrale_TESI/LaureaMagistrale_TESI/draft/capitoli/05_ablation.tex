@@ -2,7 +2,7 @@
 Questo capitolo riporta gli esperimenti sulle scelte del metodo di Fase~3, compresi quelli con esito negativo. Tutte le run usano LoRA di rango 16, warm-up 5\%, batch 4 con accumulation 2 e noise offset 0{,}05, e la stessa validazione (Cap.~\ref{cap:metodo}). Le percentuali sono variazioni della loss di validazione rispetto a SDXL base, più sono negative meglio è.
 
 \section{Le run}
-\begin{table}[ht]\centering\small
+\begin{table}[H]\centering\small
 \begin{tabular}{@{}llrrrrr@{}}\toprule
 Run & Scheduler & Immagini & Epoche & Aggiornamenti & Validazione finale & vs base\\\midrule
 A & coseno & 2000 & 20 & 5000 & 0{,}13252 & $-4{,}24\%$\\
@@ -18,7 +18,7 @@ Ogni configurazione è stata addestrata una sola volta, senza fissare il seed de
 
 \section{Numero di epoche}
 Con lo scheduler coseno, passare da 20 a 30 epoche (run A contro B) migliora poco ($-4{,}24\%$ contro $-4{,}69\%$). La curva diventa quasi piatta dopo l'epoca 25, quando il learning rate è sotto $10^{-5}$ e i pesi LoRA non cambiano più in modo apprezzabile. Il confronto non isola una sola causa, perché cambiano insieme aggiornamenti e forma della curva.
-\begin{figure}[ht]\centering
+\begin{figure}[H]\centering
 \includegraphics[width=0.92\textwidth]{r30_validation.png}
 \caption{Validazione per epoca, run B.}
 \end{figure}
@@ -36,11 +36,37 @@ L'evoluzione delle caption (Tab.~\ref{tab:caption}) è stata guidata dal limite 
 \paragraph{Addestramento senza caption (run E).} Stessa configurazione della run D (5000 immagini, 30 epoche, coseno, noise offset 0{,}05), ma con il prompt vuoto in training e in validazione. La validazione scende da $0{,}13824$ a $0{,}12659$ ($-8{,}42\%$), quasi come con le caption ($-8{,}64\%$): la differenza è sotto la soglia interpretabile con una sola esecuzione. Solo a $t=900$ la differenza sembra uscire dal rumore ($-44{,}0\%$ contro $-49{,}8\%$).
 Il modello impara anche senza testo perché tutte le immagini sono heightmap: senza prompt apprende la distribuzione dell'intero dataset. La caption serve a scegliere quale terreno generare, e la loss media non lo misura.
 Con prompt vuoto e otto seed, SDXL base genera immagini casuali (stanze, edifici, illustrazioni), mentre dalla epoca 15 il modello fine-tuned genera terreni con rilievi, creste e strutture simili a crateri (Fig.~\ref{fig:unc}); i coni alluvionali sono meno riconoscibili. Le epoche 15--30 differiscono poco nella disposizione generale, e alcuni motivi si ripetono tra seed diversi: la varietà è limitata.
-\begin{figure}[ht]\centering
+\begin{figure}[H]\centering
 \includegraphics[width=\textwidth]{runE_grid.png}
 \caption{Run senza caption: immagini generate con prompt vuoto e 8 seed, per SDXL base e le epoche 15, 20, 25 e 30 (anteprime a 8 bit).}\label{fig:unc}
 \end{figure}
-\TODO{Verificare se il prompt controlla davvero il risultato nella run con caption (altezza alta contro bassa) e non in quella non condizionata; quantificare la varietà delle immagini generate.}
+\TODO{Quantificare la varietà delle immagini generate (per esempio, confronto con le immagini del training più simili).}
+
+\section{Controllo del prompt}\label{sec:abl-prompt}
+La loss non dice se il testo controlla la generazione (Sez.~\ref{sec:bg-metriche}). Si è quindi eseguito un confronto visivo a coppie: con lo stesso seed si generano due immagini, con due prompt che differiscono per una sola caratteristica, l'altezza delle montagne; tutto il resto del prompt è identico. I due prompt sono:
+\begin{itemize}[leftmargin=2em]
+\item \textbf{Prompt A (altezza bassa):}\\
+\texttt{heightmap terrain, mountains, \colorbox{yellow!40}{very low height}, low steepness, very low width, alluvial fan, high length, medium angle, low height}
+\item \textbf{Prompt B (altezza alta):}\\
+\texttt{heightmap terrain, mountains, \colorbox{yellow!40}{high height}, low steepness, very low width, alluvial fan, high length, medium angle, low height}
+\end{itemize}
+Il test usa 40 seed e guidance $6{,}0$ ed è eseguito per la run D (con caption), per la run E (senza caption), entrambe all'epoca 20, e per SDXL base come controllo. La Fig.~\ref{fig:ctrldiff} mostra tre esempi nel dettaglio e La Fig.~\ref{fig:ctrl} mostra i primi sei seed per ciascun modello. 
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{ctrl_diff.png}
+\caption{Run D, epoca 20, tre seed (13, 32, 34): immagine generata con il prompt A, con il prompt B e differenza tra le due (B $-$ A). Le zone rosse indicano valori più alti con il prompt B, quelle blu più bassi.}\label{fig:ctrldiff}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{ctrl_prompt.png}
+\caption{Controllo del prompt: primi sei dei 40 seed, per ciascun modello con il prompt A (riga superiore, altezza bassa) e il prompt B (riga inferiore, altezza alta) a parità di seed (anteprime a 8 bit).}\label{fig:ctrl}
+\end{figure}
+
+Nella run D, a parità di seed, la composizione generale dei rilievi resta la stessa nelle due immagini, ma con il prompt B le creste appaiono più luminose e le zone chiare più estese. Le mappe delle differenze (Fig.~\ref{fig:ctrldiff}) mostrano che il cambiamento è prevalentemente positivo e concentrato lungo le creste e nelle zone più alte, mentre il resto dell'immagine cambia poco; l'intensità varia da un seed all'altro, ed è minore per il seed 34. I tre seed sono esempi e non sono stati scelti in modo sistematico. In SDXL base e nella run E le due immagini di ogni coppia sono invece quasi indistinguibili (Fig.~\ref{fig:ctrl}). L'addestramento con caption sembra quindi introdurre un controllo sull'altezza, ma debole: il prompt modula l'intensità dei rilievi più che la loro forma. Si tratta di una valutazione qualitativa su un'unica epoca, riferita a una sola caratteristica (l'altezza delle montagne), a un'unica coppia di prompt e a 40 seed; per le altre caratteristiche delle caption il controllo non è stato verificato, e la differenza non è stata quantificata.
+
+Un'osservazione secondaria riguarda la run E. Con i prompt di caption, che non ha mai visto in training, essa produce immagini in grigi, simili a rilievi ombreggiati e diverse dalle heightmap del dataset, simili invece a quelle di SDXL base; la run D, con gli stessi prompt, genera immagini scure con creste chiare, simili al dataset (Fig.~\ref{fig:ctrl}). Il comportamento di E è coerente con un modello che ha imparato la distribuzione dei terreni solo per il prompt vuoto. \TODO{Verificare questa interpretazione generando con la run E e prompt vuoto.}
 
 \section{Loss di training e timestep}
 La loss media di training è risultata troppo rumorosa per mostrare la convergenza (la variazione tra epoche consecutive è circa il 2\% della media). Per questo si sono introdotte la loss per fasce di timestep e la validazione. Le curve di training e di validazione per fascia scendono insieme e la validazione non risale: non ci sono segni di overfitting. Solo nella fascia dei timestep alti la loss di training cala più di quella di validazione, ma quella fascia è molto rumorosa e la differenza non è interpretabile come un divario reale.

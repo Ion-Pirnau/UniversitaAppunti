@@ -6,7 +6,7 @@ Prima di scegliere il modello generativo si sono studiati i modelli di diffusion
 I dati procedurali sono poi usati per il fine-tuning (Fase~3).
 Le Fasi~4 e~5 verificano se le strutture presenti nei terreni sono riconoscibili automaticamente, sia nei dati procedurali sia in quelli generati.
 Ogni sezione seguente raccoglie le scelte tecniche della fase, comprese quelle poi scartate.
-\begin{table}[h]\centering
+\begin{table}[H]\centering
 \begin{tabular}{@{}clp{8cm}@{}}\toprule
 Fase & Stato & Contenuto\\\midrule
 0 & fatta & Modellazione manuale in Blender dei terreni della prima raccolta dati (.off)\\
@@ -54,11 +54,11 @@ Ogni Node Group scrive una maschera binaria. L'ordine di somma segue la logica g
 \item Uno script Python usa la libreria \texttt{bpy} per aprire il file Blender, leggere i parametri da un file \texttt{JSON} e scriverli nel nodo di input (Fig.~\ref{fig:pipe}).
 \item La griglia di punti su cui si genera il terreno ($512\times512$ nei Geometry Nodes) è indipendente dalla risoluzione dell'immagine esportata.
 \item Il rendering è salvato in \texttt{.EXR}, che conserva più informazione (utile per modelli a 32 bit); una conversione produce PNG a 16 bit, il formato usato da SDXL.
-\item Nel training la normalizzazione è \emph{globale sul dataset}: il minimo e il massimo dei valori dei pixel sono calcolati su tutte le immagini di training (\texttt{global\_min}, \texttt{global\_max}) e usati per tutte, così lo stesso valore ha lo stesso significato in immagini diverse. \TODO{Verificare come la quota in Blender viene mappata nei valori del PNG a 16 bit (intervallo di quote fisso nei nodi oppure no) e riportare i valori di \texttt{global\_min} e \texttt{global\_max} stampati dal training.}
+\item Nel training la normalizzazione è \emph{globale sul dataset}: il minimo e il massimo dei valori dei pixel sono calcolati su tutte le immagini di training (\texttt{global\_min}, \texttt{global\_max}) e usati per tutte, così lo stesso valore ha lo stesso significato in immagini diverse.
 \item Due modalità: \textbf{FIXED} (un rendering con i valori scelti) e \textbf{RANDOM} (usata per il dataset: $N$ rendering con parametri campionati in intervalli definiti con prove preliminari).
 \end{itemize}
-\TODO{Decidere se la splatmap RGB (maschere per i game engine) resta o diventa sviluppo futuro.}
-\begin{figure}[ht]\centering
+
+\begin{figure}[H]\centering
 \begin{tikzpicture}[node distance=8mm and 10mm,
   box/.style={draw,rounded corners,align=center,minimum width=3cm,minimum height=1.0cm,fill=blue!6},
   obox/.style={box,fill=green!10}, arr/.style={-{Stealth[length=2.2mm]},thick}]
@@ -76,7 +76,7 @@ Ogni Node Group scrive una maschera binaria. L'ordine di somma segue la logica g
 \subsection{Dataset e caption}
 Il dataset è passato da 2000 a 5000 immagini; si prevede di arrivare a 7500 e 10000. Per la validazione sono tenute da parte 150 immagini non presenti nel training.
 Per ogni rendering la pipeline salva un file \texttt{.txt} con la caption. Il tokenizer di SDXL accetta al massimo 77 token (compresi quelli speciali) e taglia il testo oltre questo limite: questo vincolo ha guidato tre versioni (Tab.~\ref{tab:caption}).
-\begin{table}[ht]\centering\small
+\begin{table}[H]\centering\small
 \begin{tabularx}{\textwidth}{@{}lXXX@{}}\toprule
 Versione & Forma & Vantaggi & Svantaggi\\\midrule
 1 & Feature e, per ognuna, i suoi input con valore numerico (es.\ \texttt{MOUNTAIN, HEIGHT: 10.0})
@@ -106,7 +106,7 @@ L'elenco completo dei parametri e della loro presenza nelle caption è nell'Appe
 Si sono studiati i modelli di diffusione latente~\cite{rombach2022ldm}, SDXL~\cite{podell2023sdxl} e LoRA~\cite{hu2021lora}. I dettagli sono nel Capitolo~\ref{cap:bg}.
 \subsection{Alternativa valutata e scartata: GAN}
 Per via dei costi di SDXL si è provata una GAN, un modello più semplice, con l'idea di passare in seguito a StyleGAN (un'evoluzione più avanzata, con rete di mappatura dello spazio latente e controllo dello stile). L'addestramento era molto più veloce, ma il modello non migliorava, cioè non imparava terreni credibili.
-\TODO{Riportare configurazione e risultati del test sulle GAN, se disponibili.}
+\TODO{Riportare configurazione e risultati del test sulle GAN}
 \subsection{Scelta: SDXL con fine-tuning LoRA}
 Dopo un confronto con il relatore e un'analisi dello stato dell'arte si è scelto di tornare a SDXL con LoRA e caption attive. Le GAN restano uno sviluppo futuro.
 
@@ -115,7 +115,7 @@ Dopo un confronto con il relatore e un'analisi dello stato dell'arte si è scelt
 \subsection{Risorse di calcolo}
 Su laptop, 10 epoche su 300 immagini hanno richiesto più di 10 ore, con surriscaldamento. Si è quindi usato \TODO{cluster universitario: indicare GPU e tempi}.
 \subsection{Configurazione dell'addestramento}
-\begin{table}[ht]\centering
+\begin{table}[H]\centering
 \begin{tabular}{@{}ll@{}}\toprule
 Parametro & Valore\\\midrule
 Modello base & SDXL base 1.0\\

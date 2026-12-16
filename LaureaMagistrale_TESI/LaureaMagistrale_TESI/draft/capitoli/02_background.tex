@@ -1,27 +1,31 @@
 \chapter{Background teorico e motivazione}\label{cap:bg}
 
-Questo capitolo ha uno scopo preciso: portare il lettore, partendo dal problema, fino alle scelte fatte in questa tesi, e mostrare come saranno valutate e quali rischi comportano. Il filo logico è il seguente.
+L'obiettivo di questo capitolo: portare il lettore, partendo dal problema, fino alle scelte fatte in questa tesi, e mostrare come saranno valutate e quali rischi comportano. Il filo logico è il seguente.
 
 \begin{enumerate}[leftmargin=2em]
-\item \textbf{Il problema.} Servono molti terreni sintetici, con caratteristiche note e controllabili, per allenare e testare sistemi di analisi (Sez.~\ref{sec:bg-terreni}--\ref{sec:bg-proc}). I dati reali sono limitati e non sempre etichettati; il generatore procedurale produce dati controllabili ma con una variabilità limitata dalle regole scritte a mano.
+\item \textbf{Il problema.} Servono molti terreni sintetici, con caratteristiche note e controllabili, per allenare e testare modelli generativi (Sez.~\ref{sec:bg-terreni}--\ref{sec:bg-proc}). I dati reali sono limitati e non sempre etichettati; il generatore procedurale produce dati controllabili ma con una variabilità limitata dalle regole scritte a mano.
 \item \textbf{Lo scopo.} Verificare se un modello generativo, addestrato sui terreni procedurali, riesca a produrne di nuovi e variati, con una qualità confrontabile con quella dei dati reali usati dai geologi (le domande di ricerca del Capitolo~\ref{cap:intro}). L'obiettivo di partenza è l'addestramento \emph{non condizionato}, cioè senza descrizioni testuali, per ottenere varietà ed evitare la dipendenza dalle caption; l'addestramento condizionato resta disponibile per richiedere terreni con caratteristiche specifiche (Sez.~\ref{sec:bg-cond}).
 \item \textbf{Le scelte.} Modello di diffusione latente (Sez.~\ref{sec:bg-diff}--\ref{sec:bg-sdxl}), adattato con LoRA (Sez.~\ref{sec:bg-lora}), con addestramento condizionato e non condizionato (Sez.~\ref{sec:bg-cond}); le alternative e il perché della scelta sono in Sez.~\ref{sec:bg-sota}.
 \item \textbf{La valutazione.} Una loss di validazione a timestep fissi, il confronto visivo delle immagini generate dai diversi modelli, a parità di seed e di prompt (Sez.~\ref{sec:bg-metriche}).
 \item \textbf{Il rischio.} Che i risultati siano interpretati oltre ciò che i dati permettono (Sez.~\ref{sec:bg-rischio}).
 \end{enumerate}
 
-Dove un'informazione è riportata a memoria da una fonte non riletta è segnalata con una nota rossa \textbf{TODO}.
-
 %==========================================================
 \section{Rappresentazione dei terreni}\label{sec:bg-terreni}
 
 \subsection{Heightmap e DEM}
-Un terreno può essere descritto da una funzione $z=f(x,y)$ che a ogni punto del piano associa una quota. Campionata su una griglia regolare, la funzione diventa una matrice di valori: una \emph{heightmap}, o, in ambito geografico, un \emph{Digital Elevation Model} (DEM)~\cite{galin2019}. Interpretando i valori come livelli di grigio, la heightmap è un'immagine in scala di grigi e può essere trattata con gli strumenti della computer vision. È la ragione principale per cui, in questo lavoro, la generazione di terreni è ricondotta alla generazione di immagini.
+Un terreno può essere descritto da una funzione $z=f(x,y)$ che a ogni punto del piano associa una quota. Campionata su una griglia regolare, la 
+funzione diventa una matrice di valori: una \emph{heightmap}, o, in ambito geografico, un \emph{Digital Elevation Model} (DEM)~\cite{galin2019}. 
+Interpretando i valori come livelli di grigio, la heightmap è un'immagine in scala di grigi e può essere trattata con gli strumenti della computer vision. 
+È la ragione principale per cui, in questo lavoro, la generazione di terreni è ricondotta alla generazione di immagini.
 
 \subsection{Una rappresentazione 2.5D}
-Con una heightmap ogni coppia $(x,y)$ ha \emph{una sola} quota. Questo basta per colline, valli, crateri e coni vulcanici, ma esclude strutture in cui sopra lo stesso punto esistono più superfici: grotte, archi di roccia, strapiombi con la base arretrata (Fig.~\ref{fig:25d}). La rappresentazione si dice per questo 2.5D, non 3D. È una limitazione accettata: i terreni di interesse (superfici planetarie e crateri, rilievi su larga scala) sono ben descritti da un campo di quote, e la generazione procedurale (Sez.~\ref{sec:bg-proc}) produce già nativamente questo tipo di dato.
+Con una heightmap ogni coppia $(x,y)$ ha \emph{una sola} quota. Questo basta per colline, valli, crateri e coni vulcanici, ma esclude strutture in cui 
+sopra lo stesso punto esistono più superfici: grotte, archi di roccia, strapiombi con la base arretrata (Fig.~\ref{fig:25d}). La rappresentazione si dice 
+per questo 2.5D, non 3D. È una limitazione accettata: i terreni di interesse (superfici montuose e crateri, rilievi su larga scala) sono ben descritti 
+da un campo di quote, e la generazione procedurale (Sez.~\ref{sec:bg-proc}) produce questo tipo di dato.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \begin{tikzpicture}[x=1cm,y=1cm,>=Stealth]
 % sinistra: rappresentabile
@@ -46,7 +50,7 @@ Con una heightmap ogni coppia $(x,y)$ ha \emph{una sola} quota. Questo basta per
 \subsection{Formati e profondità in bit}
 La stessa heightmap può essere memorizzata in formati diversi, con scopi diversi (Tab.~\ref{tab:formati}).
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering\small
 \renewcommand{\arraystretch}{1.3}
 \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
@@ -57,7 +61,7 @@ Formato & Uso e caratteristiche \\
 PNG 16 bit & Interi a 16 bit senza perdita; è il formato del dataset. Compatibile con gli strumenti di visione. \\
 PNG 8 bit & Solo 256 livelli: inadatto alle quote (vedi sotto), usato solo per anteprime. \\
 %GeoTIFF & Standard geografico: porta con sé georeferenziazione e unità; è il formato dei DEM reali. \TODO{Verificare con il relatore quali DEM reali verranno usati per RQ3.} \\
-Mesh (\texttt{.off}) & Vertici e facce; necessaria per visualizzazione 3D e simulazione. \\
+Mesh (\texttt{.off} e \texttt{.tiff}) & Vertici e facce; necessaria per visualizzazione 3D e simulazione. \\
 \bottomrule
 \end{tabularx}
 \caption{Formati in cui una heightmap può essere rappresentata.}\label{tab:formati}
@@ -75,13 +79,13 @@ poi replicata su tre canali identici e portata in $[-1,1]$, intervallo atteso da
 %==========================================================
 \section{Generazione procedurale di terreni}\label{sec:bg-proc}
 
-La generazione procedurale costruisce un terreno con regole matematiche invece di acquisirlo. Gli ingredienti usati nel generatore di questa tesi (Fase~1, Cap.~\ref{cap:metodo}) sono quelli classici.
+La generazione procedurale costruisce un terreno con regole matematiche. Gli ingredienti usati nel generatore di questa tesi (Fase~1, Cap.~\ref{cap:metodo}) sono quelli classici.
 
 \paragraph{Rumore frattale.} Il rumore di Perlin~\cite{perlin1985} è una funzione casuale liscia; sommandone più ottave a frequenza crescente e ampiezza decrescente (\emph{fractional Brownian motion}) si ottiene un rilievo con dettagli a più scale, simile a quello naturale~\cite{musgrave1989}. Frequenza, ampiezza e numero di ottave sono i parametri che controllano la rugosità.
 
 \paragraph{Campi di distanza e maschere.} Elementi lineari come creste e valli si ottengono calcolando la distanza da una curva e trasformandola con un profilo di decadimento (per esempio una potenza). Elementi puntuali (crateri, coni vulcanici) sono posizionati con campionamento Poisson-disk, che evita sovrapposizioni, e hanno un profilo radiale. Maschere e miscele combinano i contributi nello stesso terreno.
 
-\paragraph{Erosione.} L'erosione fisica simula l'acqua che trasporta sedimenti; l'erosione \emph{morfologica} usata qui è un'approssimazione geometrica, più rapida, che addolcisce e incide il rilievo senza simulare i fluidi~\cite{galin2019}.
+\paragraph{Erosione.} L'erosione fisica simula l'acqua che trasporta sedimenti; l'erosione \emph{morfologica} usata qui è un'approssimazione geometrica, più rapida, che addolcisce e incide il rilievo senza simulare i fluidi.
 
 \paragraph{Implementazione.} Il generatore è un grafo di Geometry Nodes di Blender~4.2 pilotato da un file \texttt{JSON} di parametri, in modalità \texttt{FIXED} (valori scelti) o \texttt{RANDOM} (valori estratti).
 
@@ -98,7 +102,7 @@ x_t=\sqrt{\bar\alpha_t}\,x_0+\sqrt{1-\bar\alpha_t}\,\varepsilon,\qquad \varepsil
 \end{equation}
 dove $\bar\alpha_t$ decresce da $\approx1$ a $\approx0$ secondo uno schedule fissato. Il rapporto segnale-rumore è $\mathrm{SNR}(t)=\bar\alpha_t/(1-\bar\alpha_t)$: alto per $t$ piccolo, vicino a zero per $t$ grande. Nella Fig.~\ref{fig:noise} è mostrato l'effetto su una heightmap del dataset.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=\textwidth]{forward_noise.png}
 \caption{Una heightmap del dataset (normalizzata in $[-1,1]$) a livelli crescenti di rumore (Eq.~\ref{eq:fwd}), con lo schedule \emph{scaled-linear} di Stable Diffusion ($\beta$ da $0{,}00085$ a $0{,}012$, $T=1000$) e i timestep usati nella validazione. È un'illustrazione nello spazio dei pixel: il modello lavora nello spazio latente (Sez.~\ref{sec:bg-sdxl}). Per $t$ piccolo restano visibili anche i dettagli fini; per $t$ grande resta solo la struttura grossolana, poi solo rumore.}\label{fig:noise}
@@ -178,14 +182,16 @@ Ci sono controindicazioni: SDXL è molto più pesante di una GAN in inferenza e 
 
 %==========================================================
 \section{Segmentazione e riconoscimento}\label{sec:bg-seg}
-Le Fasi~4--5 usano modelli di segmentazione per riconoscere strutture (crateri, creste, conoidi) nei terreni generati e in quelli reali. Segment Anything 2~\cite{ravi2024sam2} segmenta oggetti in immagini e video da un prompt visivo; SAM~3~\cite{carion2025sam3} aggiunge prompt a concetti testuali. \DAFARE{4--5} \TODO{Descrivere come i modelli verranno usati e valutati (che cosa conta come struttura riconosciuta).}
+Le Fasi~4--5 usano modelli di segmentazione per riconoscere strutture (crateri, coni fluviali, montagne) nei terreni generati e in quelli reali. 
+Segment Anything 2~\cite{ravi2024sam2} segmenta oggetti in immagini e video da un prompt visivo; SAM~3~\cite{carion2025sam3} aggiunge prompt 
+a concetti testuali. \DAFARE{4--5}.
 
 %==========================================================
 \section{Metriche di valutazione}\label{sec:bg-metriche}
 
 Valutare un generatore di terreni non è un compito unico: ci sono tre livelli di domanda, a cui rispondono strumenti diversi.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering\small
 \renewcommand{\arraystretch}{1.3}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
@@ -208,7 +214,7 @@ La loss di training (Eq.~\ref{eq:loss}) è calcolata su $t$ ed $\varepsilon$ cas
 è un confronto diretto con SDXL non adattato. Si calcola sia sulla media dei sei timestep sia timestep per timestep, perché la loss ha scale molto diverse e la media è dominata dai $t$ piccoli. Differenze inferiori a circa $1$ punto percentuale non sono interpretabili: ogni configurazione è addestrata una sola volta, senza seed fissato.
 
 \subsection{Cosa la loss non garantisce}
-Una loss di validazione più bassa dice che il modello predice meglio il rumore sui terreni del dataset; non dice che generi bene dal solo rumore, né che le immagini siano varie. Nel caso non condizionato la qualità e la varietà vanno quindi valutate su immagini generate con molti seed, controllando in particolare che i pattern non si ripetano. Nel caso condizionato, la loss non dice nemmeno che i prompt controllino il risultato: la run senza caption mostra una loss quasi uguale a quella con caption, quindi l'effetto delle caption non si legge dalla loss e va verificato sulle immagini, generando con lo stesso seed prompt opposti e misurando le quote (Cap.~\ref{cap:ris}). \TODO{Eseguire il test di controllo del prompt sulla run con caption.}
+Una loss di validazione più bassa dice che il modello predice meglio il rumore sui terreni del dataset; non dice che generi bene dal solo rumore, né che le immagini siano varie. Nel caso non condizionato la qualità e la varietà vanno quindi valutate su immagini generate con molti seed, controllando in particolare che i pattern non si ripetano. Nel caso condizionato, la loss non dice nemmeno che i prompt controllino il risultato: la run senza caption mostra una loss quasi uguale a quella con caption, quindi l'effetto delle caption non si legge dalla loss e va verificato sulle immagini, generando con lo stesso seed prompt opposti e confrontando le immagini (Sez.~\ref{sec:abl-prompt}).
 
 \subsection{Valutazione visiva delle immagini generate}
 La valutazione principale delle immagini generate è il confronto visivo. Per ogni modello (SDXL base e i modelli addestrati) si generano immagini a parità di seed e, nel caso condizionato, di prompt, e le si dispone in una griglia: poiché il rumore di partenza è lo stesso, le differenze tra le colonne dipendono soltanto dal modello e dalla configurazione di addestramento. La griglia permette di valutare se le immagini somigliano a terreni, se sono varie, se i pattern si ripetono e come queste proprietà cambiano da una configurazione all'altra. Nel caso non condizionato il prompt è vuoto e si usano molti seed; nel caso condizionato si aggiungono prompt contrastanti, per verificare che il testo orienti il risultato.
@@ -220,7 +226,7 @@ Si tratta di una valutazione qualitativa, con i limiti che ne derivano: dipende 
 
 Addestrare e valutare su dati sintetici è comodo, ma introduce rischi che il lettore deve avere presenti nel leggere i risultati (Tab.~\ref{tab:rischi}).
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering\small
 \renewcommand{\arraystretch}{1.3}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
@@ -231,10 +237,10 @@ Collasso del modello & Un modello addestrato su dati che lui stesso ha generato 
 Scarto sintetico $\to$ reale & I terreni procedurali hanno regolarità che i terreni reali non hanno & Confronto esplicito con dati reali (RQ3, Cap.~\ref{cap:ris}); nessuna conclusione sul reale senza questo test \\
 Assenza di garanzie geometriche & Il modello impara statistiche di immagini, non fisica & Confronto visivo con il dataset (Sez.~\ref{sec:bg-metriche}); correttezza delle quote non quantificata \\
 Perdita di dettaglio nel VAE & Compressione $\times8$ & Limite dichiarato: errore di ricostruzione sulle quote non quantificato \\
-Contaminazione train/validazione & Immagini simili tra i due insiemi gonfiano la validazione & Validazione su immagini non usate; \TODO{verificare che il generatore non produca quasi-duplicati tra gli insiemi} \\
+Contaminazione train/validazione & Immagini simili tra i due insiemi gonfiano la validazione & Validazione su immagini non usate; \\
 Dipendenza dalle caption (solo training condizionato) & Le caption derivano dai parametri: il modello impara il vocabolario del generatore, non il linguaggio naturale & L'obiettivo principale è l'addestramento non condizionato; per il condizionato, verifica del controllo del prompt e caption con livelli a parole invece di numeri \\
-Ripetizione dei pattern (training non condizionato) & Il modello può riprodurre forme del dataset di training invece di combinarle & Generazione con molti seed; \TODO{confronto delle immagini generate con le più simili del training} \\
-Valutazione con una sola run & Nessuna stima della variabilità tra addestramenti & Differenze $<1$ pp non interpretate; \TODO{ripetere le run con seed diversi se le risorse lo permettono} \\
+Ripetizione dei pattern (training non condizionato) & Il modello può riprodurre forme del dataset di training invece di combinarle & Generazione con molti seed; \\
+Valutazione con una sola run & Nessuna stima della variabilità tra addestramenti & Differenze $<1$ pp non interpretate; \\
 \bottomrule
 \end{tabularx}
 \caption{Rischi principali, motivazione e trattamento.}\label{tab:rischi}
