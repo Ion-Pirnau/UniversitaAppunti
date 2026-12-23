@@ -2,10 +2,10 @@
 \section{Organizzazione del lavoro e motivazioni}
 Il lavoro è stato svolto per fasi successive, ciascuna motivata dai limiti della precedente (Tab.~\ref{tab:fasi}).
 La modellazione manuale dei terreni (Fase~0) non scala e non permette di costruire un dataset ampio; per questo si è sviluppato un generatore procedurale parametrico (Fase~1), che produce dati in quantità e con parametri noti.
-Prima di scegliere il modello generativo si sono studiati i modelli di diffusione e il fine-tuning efficiente (Fase~2), perché riaddestrare da zero un modello di grandi dimensioni non è realistico con le risorse disponibili.
-I dati procedurali sono poi usati per il fine-tuning (Fase~3).
+Prima di scegliere il modello generativo si sono studiati i modelli di diffusione e il fine-tuning efficiente (Fase~2), perché riaddestrare da zero un modello di grandi dimensioni non è realistico con le risorse disponibili; in questa fase è stata provata anche una GAN, poi scartata.
+I dati procedurali sono poi usati per il fine-tuning di SDXL (Fase~3), il cui obiettivo è un addestramento \emph{non condizionato}, cioè senza caption (Sez.~\ref{sec:bg-cond}).
 Le Fasi~4 e~5 verificano se le strutture presenti nei terreni sono riconoscibili automaticamente, sia nei dati procedurali sia in quelli generati.
-Ogni sezione seguente raccoglie le scelte tecniche della fase, comprese quelle poi scartate.
+Ogni sezione seguente raccoglie le scelte tecniche della fase; gli esperimenti di confronto, compresi quelli con esito negativo, sono nel Capitolo~\ref{cap:abl}.
 \begin{table}[H]\centering
 \begin{tabular}{@{}clp{8cm}@{}}\toprule
 Fase & Stato & Contenuto\\\midrule
@@ -24,15 +24,27 @@ Fase & Stato & Contenuto\\\midrule
 \subsection{Dati di partenza}
 I dati forniti sono in formato \texttt{.tiff} (mappe di elevazione) e \texttt{.off} (mesh).
 \subsection{Riproduzione in Blender}
-I terreni sono stati riprodotti con una semplice modellazione manuale in Blender, per capire la morfologia delle strutture (montagne, crateri, coni alluvionali, erosione) e avere un riferimento visivo per le fasi successive.
+Nella Fase~0 l'obiettivo era comprendere il terreno e le sue feature (montagne, crateri, coni alluvionali, erosione) e avere un riferimento visivo per le fasi successive. Costruire a mano un ambiente di questo tipo è troppo complesso; si è quindi ideato un sistema di Geometry Nodes per creare terreni più velocemente. Le forme delle montagne e dei crateri non soddisfacenti sono state poi modificate a mano con lo \emph{sculpt mode}, prendendo spunto dalle immagini fornite dal gruppo di ricerca (Fig.~\ref{fig:fase0}). Per questo scopo l'approccio era sufficiente. Estenderlo alla generazione di un dataset (Fase~1) ha invece portato a complicazioni, descritte nella Sez.~\ref{sec:met-3d}, e ha reso necessaria una nuova architettura.
+\newcommand{\fasezero}[2]{\IfFileExists{figures/#1.png}{
+  \includegraphics[width=0.32\textwidth]{figures/#1.png}}{\fbox{\parbox[c][0.32\textwidth][c]{0.30\textwidth}{\centering\small\TODO{inserire #2}}}}}
+\begin{figure}[H]\centering
+\fasezero{copper-canyon_death-valley_hillshade1}{originale 1}\hfill
+\fasezero{SP-crater_sanfrancisco-volcanic-field_hillshade1}{originale 2}\hfill
+\fasezero{sunset-crater_sanfrancisco-volcanic-field_hillshade1}{originale 3}\\[2mm]
+\includegraphics[width=0.32\textwidth]{figures/phase0_landscape_TopV.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/phase0_landscape1_TopV.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/phase0_landscape2_TopV.png}
+\caption{Terreni della Fase~0 (vista dall'alto, rendering con ombreggiatura). Prima riga: tre terreni forniti dal gruppo di ricerca. Seconda riga: tre terreni ottenuti in Blender con i Geometry Nodes e modificati a mano nello \emph{sculpt mode}.}\label{fig:fase0}
+\end{figure}
+
 \subsection{Limiti}
-Ogni terreno richiede lavoro umano: l'approccio non permette di costruire un dataset ampio, da cui la Fase~1.
-\TODO{Aggiungere 1--2 immagini dei terreni riprodotti.}
+Ogni terreno richiede comunque lavoro umano (correzioni manuali): l'approccio non permette di costruire un dataset ampio, da cui la Fase~1.
+
 
 %=====================================================================
 \section{Fase 1: sistema procedurale parametrico}
-\subsection{Versione 3D diretta (abbandonata)}
-La prima versione modellava il terreno direttamente come ambiente 3D con i \emph{Geometry Nodes} di Blender 4.2.
+\subsection{Versione 3D diretta (abbandonata)}\label{sec:met-3d}
+La prima versione modellava il terreno direttamente come ambiente 3D con i \emph{Geometry Nodes} di Blender 4.2, estendendo il sistema usato nella Fase~0.
 Ha portato a complicazioni, in particolare per i coni alluvionali: la loro forma e il posizionamento dipendono dalla direzione di discesa, dalla base dei rilievi e dalle intersezioni con altre strutture, vincoli difficili da controllare in uno spazio 3D libero.
 \subsection{Architettura ibrida 2.5D}
 Dopo un confronto con il relatore si è scelto un approccio \textbf{2.5D}: si ragiona sul piano $(x,y)$, dove si calcolano campi scalari, e solo alla fine si assegna a ogni punto la quota $z=f(x,y)$ con un'unica operazione (\texttt{Set Position}).
@@ -53,7 +65,7 @@ Ogni Node Group scrive una maschera binaria. L'ordine di somma segue la logica g
 \item Il nodo di input espone molti parametri (altezze, scale, seed, attivazione delle feature).
 \item Uno script Python usa la libreria \texttt{bpy} per aprire il file Blender, leggere i parametri da un file \texttt{JSON} e scriverli nel nodo di input (Fig.~\ref{fig:pipe}).
 \item La griglia di punti su cui si genera il terreno ($512\times512$ nei Geometry Nodes) è indipendente dalla risoluzione dell'immagine esportata.
-\item Il rendering è salvato in \texttt{.EXR}, che conserva più informazione (utile per modelli a 32 bit); una conversione produce PNG a 16 bit, il formato usato da SDXL.
+\item Il rendering è salvato in \texttt{.EXR}, che conserva più informazione (utile per modelli a 32 bit); una conversione produce PNG a 16 bit, il formato in cui è salvato il dataset (nel training l'immagine è poi replicata sui tre canali richiesti dal VAE di SDXL, Sez.~\ref{sec:bg-sdxl}).
 \item Nel training la normalizzazione è \emph{globale sul dataset}: il minimo e il massimo dei valori dei pixel sono calcolati su tutte le immagini di training (\texttt{global\_min}, \texttt{global\_max}) e usati per tutte, così lo stesso valore ha lo stesso significato in immagini diverse.
 \item Due modalità: \textbf{FIXED} (un rendering con i valori scelti) e \textbf{RANDOM} (usata per il dataset: $N$ rendering con parametri campionati in intervalli definiti con prove preliminari).
 \end{itemize}
@@ -65,17 +77,17 @@ Ogni Node Group scrive una maschera binaria. L'ordine di somma segue la logica g
 \node[box] (json) {File \texttt{JSON}\\(parametri)};
 \node[box,right=of json] (py) {Script Python\\(\texttt{bpy})};
 \node[box,right=of py] (blend) {File \texttt{.blend}\\Geometry Nodes};
-\node[obox,below=of json] (cap) {Caption \texttt{.txt}};
-\node[obox,below=of py] (png) {PNG 16 bit};
 \node[box,below=of blend] (exr) {Rendering \texttt{.EXR}};
+\node[obox,below=of py] (png) {PNG 16 bit};
+\node[obox,below=of png] (cap) {Caption \texttt{.txt}};
 \draw[arr] (json)--(py); \draw[arr] (py)--(blend); \draw[arr] (blend)--(exr);
-\draw[arr] (exr)--(png); \draw[arr] (json)--(cap);
+\draw[arr] (exr)--(png); \draw[arr] (exr.south)|-(cap.east);
 \end{tikzpicture}
-\caption{Pipeline di generazione: i parametri del \texttt{JSON} sono scritti nel nodo di input tramite \texttt{bpy}; il rendering produce un \texttt{.EXR}, convertito in PNG a 16 bit, e per ogni rendering viene salvata anche la caption.}\label{fig:pipe}
+\caption{Pipeline di generazione: i parametri del \texttt{JSON} sono scritti nel nodo di input tramite \texttt{bpy}; dal rendering si ottengono un \texttt{.EXR}, convertito in PNG a 16 bit, e la caption \texttt{.txt}, usata solo negli addestramenti condizionati.}\label{fig:pipe}
 \end{figure}
 \subsection{Dataset e caption}
 Il dataset è passato da 2000 a 5000 immagini; si prevede di arrivare a 7500 e 10000. Per la validazione sono tenute da parte 150 immagini non presenti nel training.
-Per ogni rendering la pipeline salva un file \texttt{.txt} con la caption. Il tokenizer di SDXL accetta al massimo 77 token (compresi quelli speciali) e taglia il testo oltre questo limite: questo vincolo ha guidato tre versioni (Tab.~\ref{tab:caption}).
+Per ogni rendering la pipeline salva un file \texttt{.txt} con la caption. Le caption sono state introdotte quando il dataset aveva meno di 1000 immagini, per aiutare l'apprendimento e per controllare la generazione; l'obiettivo del progetto resta però l'addestramento non condizionato (Sez.~\ref{sec:bg-cond} e~\ref{sec:met-cap}), quindi le caption servono nelle run condizionate e nei test di controllo del prompt. Il tokenizer di SDXL accetta al massimo 77 token (compresi quelli speciali) e taglia il testo oltre questo limite: questo vincolo ha guidato tre versioni (Tab.~\ref{tab:caption}).
 \begin{table}[H]\centering\small
 \begin{tabularx}{\textwidth}{@{}lXXX@{}}\toprule
 Versione & Forma & Vantaggi & Svantaggi\\\midrule
@@ -105,10 +117,9 @@ L'elenco completo dei parametri e della loro presenza nelle caption è nell'Appe
 \subsection{Studio della letteratura}
 Si sono studiati i modelli di diffusione latente~\cite{rombach2022ldm}, SDXL~\cite{podell2023sdxl} e LoRA~\cite{hu2021lora}. I dettagli sono nel Capitolo~\ref{cap:bg}.
 \subsection{Alternativa valutata e scartata: GAN}
-Per via dei costi di SDXL si è provata una GAN, un modello più semplice, con l'idea di passare in seguito a StyleGAN (un'evoluzione più avanzata, con rete di mappatura dello spazio latente e controllo dello stile). L'addestramento era molto più veloce, ma il modello non migliorava, cioè non imparava terreni credibili.
-\TODO{Riportare configurazione e risultati del test sulle GAN}
+Per via dei costi di SDXL si è provata una GAN, un modello più semplice, con l'idea di passare in seguito a StyleGAN (un'evoluzione più avanzata, con rete di mappatura dello spazio latente e controllo dello stile). L'addestramento era molto più veloce, ma il modello non migliorava, cioè non imparava terreni credibili. Configurazione e risultati sono nella Sez.~\ref{sec:abl-gan}; il confronto con SDXL non è controllato, perché dataset e risoluzione sono diversi.
 \subsection{Scelta: SDXL con fine-tuning LoRA}
-Dopo un confronto con il relatore e un'analisi dello stato dell'arte si è scelto di tornare a SDXL con LoRA e caption attive. Le GAN restano uno sviluppo futuro.
+Si è scelto di tornare a SDXL con LoRA, per i motivi discussi nella Sez.~\ref{sec:bg-sota}: modello di partenza già ricco, che supporta sia l'addestramento condizionato sia quello non condizionato, loss semplice e misurabile, fattibilità con le risorse disponibili. Le GAN restano uno sviluppo futuro.
 
 %=====================================================================
 \section{Fase 3: fine-tuning di SDXL con LoRA}
@@ -128,14 +139,15 @@ Latenti & VAE SDXL originale in fp32, precalcolati e salvati su disco\\\bottomru
 \end{tabular}
 \caption{Configurazione di addestramento.}
 \end{table}
-\subsection{Addestramento con e senza caption}
-Con caption, il modello è condizionato dal testo. Il primo addestramento era \emph{non condizionato}, cioè senza caption: poiché SDXL è un modello testo--immagine, questo toglie il controllo sul risultato. Nella variante senza caption si usa il prompt vuoto e guidance 1{,}0, e la LoRA ignora i prompt; i valori di loss non sono confrontabili con quelli delle run con caption.
+\subsection{Addestramento con e senza caption}\label{sec:met-cap}
+Il codice supporta due modalità. Nell'addestramento \emph{condizionato} ogni immagine è accompagnata dalla caption e il modello può essere guidato dal testo. Nell'addestramento \emph{non condizionato}, che è l'obiettivo del progetto, si usa il prompt vuoto: si evita la dipendenza dalle caption e si cerca maggiore varietà nelle immagini generate, ma si rinuncia al controllo del risultato tramite prompt. Le prime run (2000 immagini) usano le caption; con 3000--5000 immagini si è tornati al caso non condizionato. A parità di configurazione (5000 immagini, 30 epoche) si confrontano la run D, con caption, e la run E, senza (Tab.~\ref{tab:runs}). Senza caption si usa il prompt vuoto e guidance 1{,}0 (con caption, 6{,}0). I valori di loss non sono direttamente confrontabili tra le due modalità, perché cambia il valore di riferimento di SDXL base.
 \subsection{Protocollo di valutazione}
 \paragraph{Perché la loss media di training non basta.}
 SDXL predice il rumore a un timestep scelto a caso a ogni passo, e il valore della loss dipende molto dal timestep (circa $0{,}30$ a $t=50$, circa $0{,}003$ a $t=900$). La media di un'epoca mescola valori diversi, è rumorosa e la sua variabilità decresce come $1/\sqrt{N}$.
 \paragraph{Loss per fasce di timestep.} Tre fasce (0--333, 334--666, 667--999), con riferimento pari alla media delle prime 3 epoche e media mobile su 3 epoche.
-\paragraph{Validazione su immagini mai viste.} 150 immagini fuori dal training, timestep fissi $\{50,150,300,500,700,900\}$, rumore e seed fissi; l'epoca~0 corrisponde a SDXL base (valore $0{,}13839$ in tutte le run). La loss di validazione è la media su questi sei timestep.
-\paragraph{Inferenza e generazione qualitativa.} Si usano i pesi salvati per generare terreni con caption simili a quelle del training: più prompt e più seed, VAE fp32 e PNG a 16 bit, con gli stessi prompt e seed a ogni epoca. Senza caption varia solo il seed.
+\paragraph{Validazione su immagini mai viste.} 150 immagini fuori dal training, timestep fissi $\{50,150,300,500,700,900\}$, rumore e seed fissi; l'epoca~0 corrisponde a SDXL base, ottenuto disattivando l'adattatore (valore $0{,}13839$ con le caption e $0{,}13824$ con il prompt vuoto). La loss di validazione è la media su questi sei timestep.
+\paragraph{Inferenza e generazione qualitativa.} Si usano i pesi salvati per generare terreni, con gli stessi prompt e seed a ogni epoca. Il campionatore è DPM-Solver++ con sigma di Karras, 30 passi; la guidance è $6{,}0$ con caption e $1{,}0$ con prompt vuoto, in cui varia solo il seed. I latenti sono decodificati con il VAE in fp32; i tre canali sono mediati e il risultato è salvato come PNG a 16 bit. Le immagini generate restano nella scala normalizzata del training: per riportarle alle quote del dataset va invertita la normalizzazione globale.
+\paragraph{Valutazione visiva.} Oltre alla loss, il confronto principale tra le run è visivo: griglie di immagini generate dai modelli addestrati, a parità di seed e prompt, a confronto con immagini del dataset (Sez.~\ref{sec:bg-metriche}). Il controllo del prompt delle run con caption è descritto nella Sez.~\ref{sec:abl-prompt}.
 \subsection{Conversione per l'uso finale}
 \TODO{Heightmap$\to$mesh e GeoTIFF per i geologi, rendering, uso in game engine.}
 
