@@ -57,11 +57,11 @@ La stessa heightmap può essere memorizzata in formati diversi, con scopi divers
 \toprule
 Formato & Uso e caratteristiche \\
 \midrule
-\texttt{.EXR} & Immagine a virgola mobile, nessuna perdita di precisione: è il formato in cui Blender salva il rendering della heightmap. \\
+\texttt{.EXR} & Formato OpenEXR: immagine a virgola mobile, nessuna perdita di precisione; è il formato in cui Blender salva il rendering della heightmap. \\
 PNG 16 bit & Interi a 16 bit senza perdita; è il formato del dataset. Compatibile con gli strumenti di visione. \\
 PNG 8 bit & Solo 256 livelli: inadatto alle quote (vedi sotto), usato solo per anteprime. \\
 %GeoTIFF & Standard geografico: porta con sé georeferenziazione e unità; è il formato dei DEM reali. \TODO{Verificare con il relatore quali DEM reali verranno usati per RQ3.} \\
-Mesh (\texttt{.off} e \texttt{.tiff}) & Vertici e facce; necessaria per visualizzazione 3D e simulazione. \\
+Mesh (\texttt{.off}, \texttt{.obj}) & Vertici e facce; necessaria per visualizzazione 3D e simulazione. I formati sono l'\emph{Object File Format} (\texttt{.off}) e il formato Wavefront (\texttt{.obj}). La conversione usata in questo lavoro è descritta nella Sez.~\ref{sec:met-conv}. \\
 \bottomrule
 \end{tabularx}
 \caption{Formati in cui una heightmap può essere rappresentata.}\label{tab:formati}
@@ -135,16 +135,16 @@ Lo schedule di Stable Diffusion non porta il segnale esattamente a zero a $t=T$ 
 \section{Diffusione latente e Stable Diffusion XL}\label{sec:bg-sdxl}
 
 \subsection{Diffusione nello spazio latente}
-Lavorare direttamente sui pixel di immagini $1024\times1024$ è costoso. I \emph{Latent Diffusion Models}~\cite{rombach2022ldm} comprimono l'immagine con un autoencoder variazionale (VAE~\cite{kingma2013vae}) e applicano la diffusione sul latente. Per SDXL il VAE riduce ogni lato di 8 volte e produce 4 canali: $1024\times1024\times3\to128\times128\times4$, circa 48 volte meno valori. Nel nostro progetto i latenti del dataset sono calcolati una volta sola, in precisione piena, e riusati: ciò velocizza molto l'addestramento.
+Lavorare direttamente sui pixel di immagini $1024\times1024$ è costoso. I \emph{Latent Diffusion Models} (LDM)~\cite{rombach2022ldm} comprimono l'immagine con un autoencoder variazionale (VAE~\cite{kingma2013vae}) e applicano la diffusione sul latente. Per SDXL il VAE riduce ogni lato di 8 volte e produce 4 canali: $1024\times1024\times3\to128\times128\times4$, circa 48 volte meno valori. Nel nostro progetto i latenti del dataset sono calcolati una volta sola, in precisione piena, e riusati: ciò velocizza molto l'addestramento.
 
 \subsection{Architettura}
-La rete di denoising è una UNet~\cite{ronneberger2015unet} da circa 2{,}6 miliardi di parametri (circa tre volte la UNet delle versioni 1.x), con strati di \emph{cross-attention} che leggono il testo~\cite{podell2023sdxl}. Il testo è codificato da due encoder, CLIP ViT-L e OpenCLIP ViT-bigG~\cite{radford2021clip}, i cui output sono concatenati in un contesto a 2048 canali. Ogni prompt ha un limite di 77 token, che nel caso condizionato vincola la lunghezza delle caption (Cap.~\ref{cap:metodo}). Inoltre SDXL è condizionato su dimensioni originale e di ritaglio e su quella finale (\emph{micro-conditioning}); nel nostro caso sono fissati a $(1024,1024)$, ritaglio $(0,0)$.
+La rete di denoising è una UNet~\cite{ronneberger2015unet} da circa 2{,}6 miliardi di parametri (circa tre volte la UNet delle versioni 1.x), con strati di \emph{cross-attention} che leggono il testo~\cite{podell2023sdxl}. Il testo è codificato da due encoder: CLIP (\emph{Contrastive Language--Image Pre-training})~\cite{radford2021clip} nella variante ViT-L e OpenCLIP, un'implementazione aperta di CLIP, nella variante ViT-bigG. ViT sta per \emph{Vision Transformer}, e le sigle L e bigG indicano varianti di dimensione diversa dell'architettura; i due output sono concatenati in un contesto a 2048 canali. Ogni prompt ha un limite di 77 token, che nel caso condizionato vincola la lunghezza delle caption (Cap.~\ref{cap:metodo}). Inoltre SDXL è condizionato su dimensioni originale e di ritaglio e su quella finale (\emph{micro-conditioning}); nel nostro caso sono fissati a $(1024,1024)$, ritaglio $(0,0)$.
 
 \subsection{Perché SDXL, e quali sono i limiti per i terreni}
 SDXL è un modello generico, addestrato su fotografie e illustrazioni, non su heightmap. Questo comporta tre cose da tenere presenti:
 \begin{itemize}
 \item \textbf{Scarto di dominio.} Il modello conosce un'enorme varietà di strutture visive e sa seguire il testo, ma le heightmap hanno statistiche diverse (un solo canale, assenza di texture, valori che rappresentano quote). Il fine-tuning serve a colmare questo scarto.
-\item \textbf{Perdita di dettaglio nel VAE.} La compressione di un fattore 8 per lato elimina i dettagli più fini. Il VAE di SDXL riporta una rFID di $4{,}4$~\cite{podell2023sdxl}, misurata su immagini naturali: il valore indica che la ricostruzione non è perfetta nemmeno prima della diffusione, ma non può essere trasferito alle heightmap, che hanno statistiche diverse. L'entità della perdita sulle quote del dataset non è stata quantificata in questo lavoro e costituisce un limite: gli errori misurati sulle immagini generate comprendono anche quello introdotto dalla codifica e decodifica.
+\item \textbf{Perdita di dettaglio nel VAE.} La compressione di un fattore 8 per lato elimina i dettagli più fini. Il VAE di SDXL riporta una \textit{Fréchet Inception Distance} (rFID) di $4{,}4$~\cite{podell2023sdxl}, misurata su immagini naturali: il valore indica che la ricostruzione non è perfetta nemmeno prima della diffusione, ma non può essere trasferito alle heightmap, che hanno statistiche diverse. L'entità della perdita sulle quote del dataset non è stata quantificata in questo lavoro e costituisce un limite: gli errori misurati sulle immagini generate comprendono anche quello introdotto dalla codifica e decodifica.
 \item \textbf{Nessuna garanzia geometrica.} Il modello apprende le statistiche delle immagini su cui è addestrato e non è vincolato a produrre superfici fisicamente coerenti: la correttezza geometrica dei risultati non è assicurata dall'architettura, ma può essere verificata solo a posteriori (Sez.~\ref{sec:bg-metriche}). Inoltre, il VAE di SDXL opera su immagini a tre canali. In ingresso, la heightmap normalizzata (Sez.~\ref{sec:bg-terreni}) è replicata su tre canali identici; in uscita, l'immagine decodificata, con valori in $[-1,1]$, è riportata in $[0,1]$ e i tre canali, che non sono più necessariamente uguali, sono mediati in un unico canale, poi scalato a $[0,65535]$ e salvato come PNG a 16 bit. Il valore così ottenuto è espresso nella scala normalizzata del training: per confrontarlo con le quote del dataset occorre invertire la normalizzazione globale.
 \end{itemize}
 
@@ -183,7 +183,7 @@ Ci sono controindicazioni: SDXL è molto più pesante di una GAN in inferenza e 
 %==========================================================
 \section{Segmentazione e riconoscimento}\label{sec:bg-seg}
 Le Fasi~4--5 usano modelli di segmentazione per riconoscere strutture (crateri, coni fluviali, montagne) nei terreni generati e in quelli reali. 
-Segment Anything 2~\cite{ravi2024sam2} segmenta oggetti in immagini e video da un prompt visivo; SAM~3~\cite{carion2025sam3} aggiunge prompt 
+\textit{Segment Anything Model} (SAM 2)~\cite{ravi2024sam2} segmenta oggetti in immagini e video da un prompt visivo; SAM~3~\cite{carion2025sam3} aggiunge prompt 
 a concetti testuali. \DAFARE{4--5}.
 
 %==========================================================
